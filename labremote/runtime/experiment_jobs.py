@@ -23,7 +23,7 @@ def make_job(view,worker,title):
     if type(view).__name__ in ('MicromotionTab','EtcTab'):view=view.currentWidget()
     kind=type(view).__name__
     parameters=dict(fpga=worker.name,kind=kind)
-    if kind=='MotorScanTab':
+    if kind in ('MotorScanTab','DecayScanTab'):
         x,y,c,z=view.request()
         parameters.update(settings=c,x=x.worker.name,y=y.worker.name,z=z.worker.name if z else None)
     elif kind=='PhaseHoldTab':
@@ -52,6 +52,9 @@ def execute(devices):
     if kind=='MotorScanTab':
         c=dict(c,directory=directory)
         return api.start_scan(devices.motor(p['x']),devices.motor(p['y']),c,z_motor=devices.motor(p['z']) if p.get('z') else None).wait()
+    if kind=='DecayScanTab':
+        c=dict(c,directory=directory or c['directory'])
+        return api.run_decay_scan(devices.motor(p['x']),devices.motor(p['y']),c,z_motor=devices.motor(p['z']) if p.get('z') else None).wait()
     if kind=='SecularScanPage':
         name=c.get('afg_name')
         if not name:raise ValueError('Select an AFG2105 for the secular scan')

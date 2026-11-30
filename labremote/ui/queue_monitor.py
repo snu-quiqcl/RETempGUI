@@ -1,6 +1,7 @@
 from labremote.ui.responsive import ScrollTabs
 """Read-only queue outcomes and metrics, independent of hardware polling."""
 import json
+from copy import deepcopy
 import math
 from pathlib import Path
 from PyQt5 import QtCore,QtGui,QtWidgets
@@ -25,6 +26,9 @@ class ManifestReader(QtCore.QThread):
 class QueueMonitor(QtWidgets.QWidget):
     def __init__(self,parent=None):
         super().__init__(parent);self.latest=None;self.current=None;self.follow=True;self.reader=None
+        self.pending_view=None;self.closed=False
+        self.update_timer=QtCore.QTimer(self);self.update_timer.setSingleShot(True)
+        self.update_timer.setInterval(50);self.update_timer.timeout.connect(self.flush_view)
         root=QtWidgets.QVBoxLayout(self)
         self.views=ScrollTabs();root.addWidget(self.views)
         from .queue_group_monitor import GroupDashboard
@@ -46,16 +50,35 @@ class QueueMonitor(QtWidgets.QWidget):
     def accept_live(self,state):
         if getattr(self.parent(),'_closing',False):self.shutdown();return
         self.latest=state
-        if self.follow:self.show_manifest(state)
+        if self.follow:self.queue_view('state',state)
     def accept_plan(self,plan):
         if not self.follow or (self.latest and self.latest.get('status') in ('running','paused')):return
-        from labremote.runtime.queue_monitor_data import preview
-        try:self.show_manifest(preview(plan))
+        self.queue_view('plan',deepcopy(plan))
+    def queue_view(self,kind,value):
+        if self.closed:return
+        # Coalesce bursts; hidden monitors retain only the newest requested view.
+        self.pending_view=(kind,value)
+        if self.isVisible() and not self.update_timer.isActive():self.update_timer.start(50)
+    def flush_view(self):
+        if self.closed or not self.isVisible() or self.pending_view is None:return
+        kind,value=self.pending_view;self.pending_view=None
+        try:
+            if kind=='plan':
+                from labremote.runtime.queue_monitor_data import preview
+                value=preview(value)
+            self.show_manifest(value)
         except Exception as exc:self.dashboard.heading.setText('Queue 구성 확인: '+str(exc))
+    def showEvent(self,event):
+        super().showEvent(event)
+        if self.pending_view is not None and not self.closed:self.update_timer.start(0)
+    def hideEvent(self,event):
+        self.update_timer.stop()
+        super().hideEvent(event)
     def show_current(self):
         self.follow=True
         if self.latest:self.show_manifest(self.latest)
     def show_manifest(self,state):
+        self.pending_view=None;self.update_timer.stop()
         self.dashboard.accept(state)
         self.current=state;steps=state['steps'];counts={s:sum(p['status']==s for p in steps) for s in ('completed','failed','cancelled','running','pending','skipped')}
         self.status.setText(f"{state['status']} · 성공 {counts['completed']} / 실패 {counts['failed']} / 취소 {counts['cancelled']} / 건너뜀 {counts['skipped']} / 실행 {counts['running']} / 대기 {counts['pending']} · {state.get('folder','')}"+(' · '+state['error'] if state.get('error') else ''))
@@ -88,7 +111,7 @@ class QueueMonitor(QtWidgets.QWidget):
         if self.reader is not None and self.reader.isRunning():return
         path,_=QtWidgets.QFileDialog.getOpenFileName(self,'Open Queue manifest','','Queue (queue_manifest.json)')
         if path:
-            self.follow=False;self.reader=ManifestReader(path,self);self.reader.loaded.connect(self.show_manifest);self.reader.failed.connect(self.status.setText);self.reader.start()
+            self.follow=False;self.pending_view=None;self.update_timer.stop();self.reader=ManifestReader(path,self);self.reader.loaded.connect(self.show_manifest);self.reader.failed.connect(self.status.setText);self.reader.start()
     def open_folder(self):
         if not self.current:return
         if not self.current.get('folder'):return
@@ -99,8 +122,9 @@ class QueueMonitor(QtWidgets.QWidget):
         i=self.table.currentRow();path=Path(self.current.get('folder',''))
         if 0<=i<len(self.current['steps']):path=path/self.current['steps'][i].get('directory','')
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(path)))
-    def still_running(self):return (self.reader is not None and self.reader.isRunning()) or self.dashboard.still_running()
-    def shutdown(self):self.dashboard.shutdown()
+    def still_running(self):return self.update_timer.isActive() or (self.reader is not None and self.reader.isRunning()) or self.dashboard.still_running()
+    def shutdown(self):
+        self.closed=True;self.pending_view=None;self.update_timer.stop();self.dashboard.shutdown()
     def closeEvent(self,event):
         self.shutdown()
         if self.dashboard.reader:self.dashboard.reader.wait()

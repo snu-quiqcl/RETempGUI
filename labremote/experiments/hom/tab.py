@@ -4,6 +4,7 @@ from labremote.devices.fpga.mapping import settings_path
 from labremote.devices.fpga.mapping import bound_methods
 from pathlib import Path
 from PyQt5 import QtCore, QtWidgets
+from labremote.ui.input_restore import bind_restore
 from labremote.api.devices import device_api
 from labremote.data_paths import tab_data_directory
 from labremote.experiments.hom import config
@@ -35,6 +36,8 @@ class HOMTab(QtWidgets.QWidget):
         from labremote.ui.experiment_mapping import MappingEditor
         self.mapping=MappingEditor(worker,'hom',dict(aomb_enabled=False),parent=self);form.addRow(self.mapping)
         self.aomb.toggled.connect(lambda enabled:self.mapping.set_settings(dict(self.mapping.apply({}),aomb_enabled=enabled)))
+        bind_restore(self.aomb, changed=lambda:self.mapping.set_settings(dict(self.mapping.apply({}),aomb_enabled=self.aomb.isChecked())))
+        for field in self.fields.values():bind_restore(field, finished=self.update_trials)
         for text,fn in [('Load settings',self.load),('Save settings',self.save),('Save settings as…',self.save_as)]:
             button=QtWidgets.QPushButton(text); button.clicked.connect(fn); form.addRow(button)
         right=QtWidgets.QWidget(); split.addWidget(right); layout=QtWidgets.QVBoxLayout(right)

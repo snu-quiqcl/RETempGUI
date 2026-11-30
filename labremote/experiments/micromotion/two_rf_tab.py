@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import numpy as np
 from PyQt5 import QtWidgets as W
+from labremote.ui.input_restore import bind_restore
 from labremote.devices.fpga.mapping import bound_methods
 from labremote.experiments.micromotion.two_rf import RF_PATHS
 from labremote.configuration.micromotion import two_rf_settings, two_rf_settings_path
@@ -32,6 +33,8 @@ class TwoRFCompensationPage(MicromotionPage):
         form.insertRow(1, 'Trap RF SG384', self.rf_source)
         form.insertRow(2, 'SG384 output port', self.rf_path)
         self.rf_source.currentIndexChanged.connect(self.source_changed)
+        bind_restore(self.rf_source, changed=self.source_changed)
+        bind_restore(self.rf_path, after=(self.rf_source,))
         specs = [
             ('rf_high', 'High trap RF (Vpp)', .000001, 10, .19),
             ('rf_low', 'Low trap RF (Vpp)', .000001, 10, .1),
@@ -49,6 +52,7 @@ class TwoRFCompensationPage(MicromotionPage):
         self.final_initial.setChecked(True)
         self.final_initial.toggled.connect(lambda checked:self.two_fields['rf_final'].setEnabled(not checked))
         self.two_fields['rf_final'].setEnabled(False)
+        bind_restore(self.final_initial, changed=lambda:self.two_fields['rf_final'].setEnabled(not self.final_initial.isChecked()))
         form.insertRow(6,self.final_initial)
         note = W.QLabel(
             'SG384 · EA/EC 기본값: config/operations/micromotion/*.two_rf.json\n'

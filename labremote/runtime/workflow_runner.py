@@ -56,7 +56,7 @@ def motor_identity(worker):
 def conflicting_scan(participants):
     keys={motor_identity(w) for w in participants}-{None}
     tasks={task for w in participants for task in w._background_tasks}
-    return any(task.label in ('MOTOR_SCAN','MOTOR_GOTO_MAX') and task.running() and
+    return any(task.label in ('MOTOR_SCAN','DECAY_SCAN','MOTOR_GOTO_MAX') and task.running() and
                keys.intersection(motor_identity(w) for w in task.participants)
                for task in tasks)
 
@@ -87,13 +87,13 @@ class WorkflowTask:
             if parent is not None:group.owner=parent.owner;group.owns_execution=False
             if group.owns_execution:group.owner.label=self.label
             handle=TaskHandle(self.label,None,group)
-            if self.label=='MOTOR_SCAN':handle.arguments={'scan':settings['scan']}
+            if self.label in ('MOTOR_SCAN','DECAY_SCAN'):handle.arguments={'scan':settings['scan']}
             group.task_run_id=handle.request_id
-            group.scan_number=settings.get('scan') if self.label=='MOTOR_SCAN' else None
+            group.scan_number=settings.get('scan') if self.label in ('MOTOR_SCAN','DECAY_SCAN') else None
             error=None
             if self.running():error=RuntimeError(self.label+' is already running or stopping')
             elif any(w._closing or w.ps is None or w.connection_error for w in participants):error=ConnectionError('Connect all participating devices first')
-            elif self.label=='MOTOR_SCAN' and conflicting_scan(participants):error=RuntimeError('A participating device already belongs to a scan')
+            elif self.label in ('MOTOR_SCAN','DECAY_SCAN') and conflicting_scan(participants):error=RuntimeError('A participating device already belongs to a scan')
             if error is None:
                 try:
                     for w in participants:
@@ -110,7 +110,7 @@ class WorkflowTask:
                 cleanup=getattr(self,name,None)
                 if cleanup is not None:cleanup.owner=group.owner;cleanup.owns_execution=False
             self.child_failed=False;self.settings=deepcopy(settings);self.state={'run_id':handle.request_id}
-            if self.label=='MOTOR_SCAN':self.state['scan']=settings['scan']
+            if self.label in ('MOTOR_SCAN','DECAY_SCAN'):self.state['scan']=settings['scan']
             for w in participants:w._background_tasks.add(self)
             handle.subscribe(lambda h:self.worker.task_changed.emit(self.label,h))
             from contextvars import copy_context

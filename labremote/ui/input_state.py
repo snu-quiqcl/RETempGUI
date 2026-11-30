@@ -153,7 +153,8 @@ class InputState(QtCore.QObject):
                 return self._field_cache
         root_ids={id(v) for v in roots.values()};result={};used=set()
         self.model_widgets={} if not legacy else getattr(self,'model_widgets',{})
-        source_ids={id(getattr(w,'source',None)) for w in W.QApplication.allWidgets()} if not legacy else set()
+        source_ids={id(w.source) for w in W.QApplication.allWidgets()
+                    if isinstance(getattr(w,'source',None),(W.QPlainTextEdit,W.QTextEdit))} if not legacy else set()
         # Prefer stable Python attribute / dictionary keys (instrument, chamber, axis).
         for root_key,root in roots.items():
             if sip.isdeleted(root):continue
@@ -173,7 +174,7 @@ class InputState(QtCore.QObject):
                         if supported(value):self.model_widgets[key]=value
                     if isinstance(value,INPUTS):
                         # Python source documents retain their existing save/close workflow.
-                        if id(value) in source_ids or (key.endswith('/source') and type(value).__module__.startswith('PyQt5')):return
+                        if id(value) in source_ids or (key.endswith('/source') and isinstance(value,(W.QPlainTextEdit,W.QTextEdit))):return
                         if id(value) not in used and value_of(value) is not None:
                             used.add(id(value));result[key]=value
                         if not isinstance(value,W.QGroupBox):return
@@ -193,7 +194,7 @@ class InputState(QtCore.QObject):
                 parent=widget;parts=[];owned=True
                 while parent is not root:
                     if parent is None or (parent is not widget and id(parent) in root_ids):owned=False;break
-                    if parent is getattr(root,'source',None):owned=False;break
+                    if id(parent) in source_ids:owned=False;break
                     p=parent.parentWidget()
                     if p is None:owned=False;break
                     siblings=[w for w in p.findChildren(W.QWidget,options=QtCore.Qt.FindDirectChildrenOnly) if type(w) is type(parent)]
@@ -245,9 +246,14 @@ class InputState(QtCore.QObject):
         # Model restoration can replace controls collected by the first pass.
         # Recollect before constructing blockers or wiring signals to them.
         fields=self.fields()
+        from .input_restore import ordered_fields
+        fields=ordered_fields(fields)
+        field_keys={id(widget):key for key,widget in fields.items()}
+        finished={}
         blockers=[QtCore.QSignalBlocker(widget) for widget in fields.values()]
         for key,widget in fields.items():
             if self.seen.get(key) is widget and key not in self.pending:continue
+            binding=getattr(widget,'_input_restore',{})
             fresh=self.seen.get(key) is not widget;self.seen[key]=widget
             if fresh:
                 signal=getattr(widget,'editingFinished',None) or getattr(widget,'sliderReleased',None)
@@ -256,6 +262,9 @@ class InputState(QtCore.QObject):
                 widget.model().rowsInserted.connect(self.schedule)
                 widget.model().modelReset.connect(self.schedule)
                 widget.activated.connect(lambda _,k=key:self.pending.pop(k,None))
+            if any(field_keys.get(id(parent)) in self.pending for parent in binding.get('after',())):
+                self.pending[key]=widget
+                continue
             candidates=(key,self.legacy_keys.get(id(widget)),self.older_keys.get(key))
             saved_key=next((k for k in candidates if k in self.saved),key)
             selected=self.saved.get(saved_key)
@@ -272,9 +281,20 @@ class InputState(QtCore.QObject):
                                 raise ValueError('Configured default is outside the allowed input range')
                             if not isinstance(widget,W.QDoubleSpinBox) and selected['value']!=int(selected['value']):
                                 raise ValueError('Integer input requires an integer default')
-                    if apply_value(widget,selected):self.pending.pop(key,None)
-                    else:self.pending[key]=widget
+                    if not apply_value(widget,selected):
+                        self.pending[key]=widget
+                        continue
+                    if binding.get('changed') is not None:binding['changed']()
+                    self.pending.pop(key,None)
+                    if binding.get('finished') is not None:finished[binding['finished']]=key
                 except (TypeError,ValueError,RuntimeError) as error:self.report(key+': '+str(error));self.pending[key]=widget
+            else:
+                self.pending.pop(key,None)
+                if binding.get('finished') is not None:finished[binding['finished']]=key
+        # Derived presentation is synchronized while control signals stay blocked.
+        for callback,key in finished.items():
+            try:callback()
+            except (TypeError,ValueError,RuntimeError) as error:self.report(key+': '+str(error))
         del blockers
         from .mapping_persistence import restore_legacy
         restore_legacy(self)

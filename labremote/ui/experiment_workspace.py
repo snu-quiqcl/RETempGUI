@@ -199,6 +199,10 @@ class ExperimentWorkspace(ScrollTabs):
             tabs=ScrollTabs();tabs.settings_group=title;self.addTab(tabs,title);return tabs
         scan=group('Scan')
         for n,(title,axes) in enumerate(SCAN_TABS,1):self.add_slot(scan,title,lambda w,b,n=n:MotorScanTab(w,b,n,host))
+        from labremote.experiments.decay_scan.tab import DecayScanTab
+        decay_scan=group('Decay Scan')
+        for n,(title,axes) in enumerate(SCAN_TABS,1):
+            self.add_slot(decay_scan,title,lambda w,b,n=n:DecayScanTab(w,b,n,host))
         daily=group('Daily characterization')
         for chamber in ('EA','EC'):
             pages=ScrollTabs();pages.settings_group='characterization/'+chamber;daily.addTab(pages,chamber)

@@ -396,7 +396,7 @@ class WorkflowJobDialog(QtWidgets.QDialog):
             from labremote.runtime.workflow_queue import requires_fpga
             if self.kind!='setup' and self.bindings_provider is not None and self.fpga_target.currentData() is None and requires_fpga(dict(self.job,parameters=self.base)):
                 raise ValueError('FPGA · 핀 설정 탭에서 사용할 장비를 선택하세요.')
-            parameters=self.read_json() if self.editor is None or self.tabs.currentIndex()==self.json_index else self.editor.parameters(self.base)
+            parameters=self.read_json() if self.editor is None or self.tabs.currentIndex()==self.json_index else self.editor.parameters(self.base,validate=self.kind!='setup')
             if self.kind=='spam':
                 if self.bindings_provider is not None:parameters['fpga']=self.fpga_target.currentData() or ''
                 parameters=self.editor.validate_parameters(parameters)
@@ -406,19 +406,14 @@ class WorkflowJobDialog(QtWidgets.QDialog):
             if target and (self.bindings_provider is not None or target in self.pin_settings.documents):
                 parameters,snapshot=self.pin_settings.value(parameters)
             if self.editor is not None:
-                from .setup_parameters import SetupParameters
-                from labremote.experiments.characterization.spam.parameters import SpamParameters
-                from .queue_experiment_parameters import ExperimentParameters
-                from labremote.experiments.phase_shifter.hold_parameters import PhaseHoldParameters
-                if isinstance(self.editor,(ExperimentParameters,PhaseHoldParameters)):pass
-                elif isinstance(self.editor,SetupParameters):
+                if self.kind=='setup':
                     from labremote.runtime.setup_workflow import validate
                     validate(parameters,profiles=self.pin_settings.documents)
-                elif isinstance(self.editor,SpamParameters):parameters=self.editor.validate_parameters(parameters)
-                else:
+                elif self.kind=='spam':parameters=self.editor.validate_parameters(parameters)
+                elif isinstance(self.editor,(EntanglementParameters,IonCheckParameters)):
                     # pin_settings.value() already checked the selected FPGA snapshot.
                     with editing_settings():
-                        if isinstance(self.editor,IonCheckParameters):self.settings_config.validate(parameters['settings'],require_thresholds=True)
+                        if self.kind=='ion':self.settings_config.validate(parameters['settings'],require_thresholds=True)
                         else:self.settings_config.validate(parameters['settings'])
                     if not isinstance(parameters.get('fpga'),str) or not parameters['fpga'].strip():raise ValueError('FPGA 장비 이름을 입력하세요.')
             job=deepcopy(self.job)

@@ -150,18 +150,25 @@ def power_within_cap(dbm: float, cap_dbm: float | None) -> bool:
 load_rf_device_config = load_device_config
 
 @contextmanager
-def operation_config():
-    documents = {}
-    import yaml
-    for path in CONFIG_ROOT.glob('devices/*/device_config.yml'):
-        document = _with_operation_settings(path.parent.name, read_yaml_document(path))
-        _validate_ramp_configs(document)
-        documents[path.parent.name] = document
+def operation_config(snapshot=None):
+    """Fresh operation settings, or an explicitly retained editor snapshot.
+
+    Runtime callers omit snapshot and always re-read the current limits.
+    Editors reuse the returned snapshot only until their explicit refresh.
+    """
     from labremote.runtime.parameters import REGISTRY_SNAPSHOT, ParameterRegistry
-    policy = ParameterRegistry(registry_paths())
+    if snapshot is None:
+        documents = {}
+        for path in CONFIG_ROOT.glob('devices/*/device_config.yml'):
+            document = _with_operation_settings(path.parent.name, read_yaml_document(path))
+            _validate_ramp_configs(document)
+            documents[path.parent.name] = document
+        policy = ParameterRegistry(registry_paths())
+    else:
+        documents, policy = snapshot
     token = _CONFIG_SNAPSHOT.set(documents)
     registry_token = REGISTRY_SNAPSHOT.set(policy)
-    try: yield
+    try: yield (documents, policy)
     finally:
         REGISTRY_SNAPSHOT.reset(registry_token)
         _CONFIG_SNAPSHOT.reset(token)

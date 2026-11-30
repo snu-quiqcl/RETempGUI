@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from labremote.data_paths import data_directory, tab_data_directory
 from PyQt5 import QtCore, QtWidgets
+from labremote.ui.input_restore import bind_restore
 import pyqtgraph as pg
 from .worker import CCDWorker, CCDAPI
 
@@ -194,6 +195,8 @@ class CCDTab(QtWidgets.QWidget):
         self.levels_group.setToolTip('화면 표시 범위만 조절합니다. 원본 픽셀, 이온 검출 threshold, 저장 영상은 바꾸지 않습니다.')
         self.auto_levels.toggled.connect(self._level_controls)
         self._level_controls()
+        bind_restore(self.auto_levels, changed=self._level_controls)
+        bind_restore(self.level_step, changed=lambda:[w.setSingleStep(self.level_step.value()) for w in (self.low,self.high)])
         self.canvas = pg.PlotWidget(viewBox=CCDViewBox())
         self.canvas.setProperty('handlesWheelZoom', True)
         self.canvas.setMinimumSize(400, 400)
@@ -208,6 +211,8 @@ class CCDTab(QtWidgets.QWidget):
         image_layout.addWidget(self.canvas, 1)
         image_layout.addWidget(self.levels_group)
         self.color.currentTextChanged.connect(self._colormap)
+        bind_restore(self.color, changed=lambda:self._colormap(self.color.currentText()))
+        for field in (self.auto_levels,self.flip_h,self.flip_v,self.markers_enabled,self.low,self.high):bind_restore(field, finished=self._needs_redraw)
         for widget in (self.auto_levels, self.flip_h, self.flip_v, self.markers_enabled): widget.toggled.connect(self._needs_redraw)
         for widget in (self.low, self.high): widget.valueChanged.connect(self._needs_redraw)
         self.canvas.scene().sigMouseClicked.connect(self._pixel)

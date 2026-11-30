@@ -1,5 +1,6 @@
 """Declarative setup rows; dispatch through the existing device APIs, never raw I/O."""
 from copy import deepcopy
+from contextlib import nullcontext
 import math
 from dataclasses import dataclass,replace
 from labremote.runtime.parameters import registry, device_parameter_spec
@@ -65,28 +66,28 @@ def fpga_profile(device, profiles=None):
     return value
 
 
-@operation_config()
 def validate(parameters,allow_empty=False,*,profiles=None,check_settings=True):
     p=deepcopy(parameters)
     if not isinstance(p,dict) or set(p)!={'schema_version','steps','settle_s'} or p['schema_version']!=1 or type(p['schema_version']) is not int:raise ValueError('Invalid setup settings schema')
     rows=p['steps']
     if not isinstance(rows,list) or len(rows)>1000 or (not rows and not allow_empty):raise ValueError('설정 항목을 1개 이상 추가하세요 (최대 1000개).')
     if type(p['settle_s']) not in (int,float) or not math.isfinite(p['settle_s']) or not 0<=p['settle_s']<=3600:raise ValueError('전체 설정 후 대기는 0..3600 s입니다.')
-    catalogs={}
-    for index,row in enumerate(rows,1):
-        try:
-            if not isinstance(row,dict) or set(row)!={'family','device','parameter','value'}:raise ValueError('Invalid setup row')
-            if any(not isinstance(row[k],str) or not row[k].strip() for k in ('family','device','parameter')):raise ValueError('장비와 파라미터를 선택하세요.')
-            if not check_settings:continue
-            key=(row['family'],row['device'])
-            if key not in catalogs:
-                profile=fpga_profile(row['device'],profiles) if row['family']=='fpga' else None
-                if row['family']=='fpga' and profile is None:raise ValueError('FPGA 공통 핀 설정이 필요합니다: '+row['device'])
-                catalogs[key]=catalogue(*key,profile=profile)
-            setting=catalogs[key].get(row['parameter'])
-            if setting is None:raise ValueError('지원하지 않는 설정: '+row['family']+'.'+row['parameter'])
-            setting.spec.validate(row['value'],request=True)
-        except Exception as exc:raise ValueError(f'설정 {index}: {exc}') from exc
+    with operation_config() if check_settings else nullcontext():
+        catalogs={}
+        for index,row in enumerate(rows,1):
+            try:
+                if not isinstance(row,dict) or set(row)!={'family','device','parameter','value'}:raise ValueError('Invalid setup row')
+                if any(not isinstance(row[k],str) or not row[k].strip() for k in ('family','device','parameter')):raise ValueError('장비와 파라미터를 선택하세요.')
+                if not check_settings:continue
+                key=(row['family'],row['device'])
+                if key not in catalogs:
+                    profile=fpga_profile(row['device'],profiles) if row['family']=='fpga' else None
+                    if row['family']=='fpga' and profile is None:raise ValueError('FPGA 공통 핀 설정이 필요합니다: '+row['device'])
+                    catalogs[key]=catalogue(*key,profile=profile)
+                setting=catalogs[key].get(row['parameter'])
+                if setting is None:raise ValueError('지원하지 않는 설정: '+row['family']+'.'+row['parameter'])
+                setting.spec.validate(row['value'],request=True)
+            except Exception as exc:raise ValueError(f'설정 {index}: {exc}') from exc
     return p
 
 

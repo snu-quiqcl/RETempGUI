@@ -5,6 +5,7 @@ from labremote.api.devices import device_api
 import math
 import time
 from labremote.ui.widgets.readback_inputs import add_readback_button
+from labremote.ui.input_restore import bind_restore
 from PyQt5 import QtCore, QtWidgets
 from labremote.ui.widgets.step_control import StepControl, FREQUENCY_SCALES, FREQUENCY_DECIMALS
 from labremote.ui.widgets.rf_layout import align_rf_grid, value_with_unit
@@ -64,6 +65,14 @@ class WindfreakTab(QtWidgets.QWidget):
             self.ref_target.setValue(reference['frequency_hz'] / 1e6)
         self.reference_default.setText(f"Default: {reference['source']} {reference['frequency_hz']/1e6:g} MHz (not applied)")
         self.ramp_dwell.setValue(self.rf_config['rf_operation']['interval_s'])
+        bind_restore(self.ref_units, changed=self._restore_reference_unit)
+        bind_restore(self.ref_target, after=(self.ref_units,))
+        for channel,row in self.rows.items():
+            units=row['frequency_units'];step=row['frequency_hz_step']
+            bind_restore(units, changed=lambda ch=channel:self._restore_frequency_unit(ch))
+            bind_restore(row['frequency_hz'], after=(units,))
+            bind_restore(step.units, after=(units,))
+            bind_restore(step.edit, after=(units,))
         self.worker.start()
 
     def _reference_warning(self, message):
@@ -472,6 +481,20 @@ class WindfreakTab(QtWidgets.QWidget):
             return
         self.worker.cancel_power_ramp()
         self.ramp_label.setText('STOP requested — keeping last verified power; no automatic RF OFF')
+
+    def _restore_frequency_unit(self,channel):
+        row=self.rows[channel];unit=row['frequency_units'].currentText()
+        scale=FREQUENCY_SCALES[unit];editor=row['frequency_hz']
+        editor.setDecimals(FREQUENCY_DECIMALS[unit]);editor.setRange(53e6/scale,13600e6/scale)
+        row['frequency_scale']=scale;row['frequency_hz_step'].target_unit=unit
+        row['freq_read'].setText('— '+unit)
+
+    def _restore_reference_unit(self):
+        unit=self.ref_units.currentText();scale=FREQUENCY_SCALES[unit]
+        self.ref_target.setDecimals(FREQUENCY_DECIMALS[unit])
+        self.ref_target.setRange(10e6/scale,100e6/scale)
+        self.ref_target.setSingleStep(self.ref_target.singleStep()*self.ref_scale/scale)
+        self.ref_scale=scale
 
     def _frequency_unit(self, channel, unit):
         row=self.rows[channel];editor=row['frequency_hz'];scale=FREQUENCY_SCALES[unit]

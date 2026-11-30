@@ -1,5 +1,6 @@
 """Local arrow-key increments; changing a step never sends hardware commands."""
 from PyQt5 import QtWidgets
+from labremote.ui.input_restore import bind_restore
 
 FREQUENCY_SCALES = {'GHz':1e9, 'MHz':1e6, 'kHz':1e3, 'Hz':1}
 FREQUENCY_DECIMALS = {'GHz':9, 'MHz':6, 'kHz':3, 'Hz':0}
@@ -24,6 +25,7 @@ class StepControl(QtWidgets.QWidget):
         self.units = None
         self.configure(unit, target.singleStep())
         self.edit.valueChanged.connect(self._apply)
+        bind_restore(self.edit, finished=self._apply)
 
     def _apply(self, *_):
         factor = (FREQUENCY_SCALES[self.unit]/FREQUENCY_SCALES[self.target_unit]
@@ -35,6 +37,16 @@ class StepControl(QtWidgets.QWidget):
         self.units.setCurrentText(self.unit);self.units.setFixedWidth(60)
         self.unit_label.hide();self.layout().addWidget(self.units)
         self.units.currentTextChanged.connect(self._frequency_unit)
+        bind_restore(self.units, changed=self.restore_unit)
+        bind_restore(self.edit, after=(self.units,))
+
+    def restore_unit(self, unit=None):
+        """Set metadata before the saved number; do not convert it again."""
+        self.unit = self.units.currentText() if self.units is not None else (unit or self.unit)
+        decimals = FREQUENCY_DECIMALS[self.unit] if self.units is not None else self.target.decimals()
+        self.edit.setDecimals(decimals)
+        self.edit.setRange(10 ** -decimals, 1e12)
+        self.unit_label.setText(self.unit)
 
     def _frequency_unit(self, unit):
         value=self.edit.value()*FREQUENCY_SCALES[self.unit]/FREQUENCY_SCALES[unit]

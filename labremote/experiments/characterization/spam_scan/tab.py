@@ -9,6 +9,7 @@ from labremote.experiments.characterization.shared import config, pulse_model as
 from labremote.devices.fpga.mapping import bound_methods
 from labremote.data_paths import characterization_directory
 from labremote.api.devices import device_api
+from labremote.ui.input_restore import bind_restore
 
 
 class AxisEditor(W.QGroupBox):
@@ -51,6 +52,16 @@ class AxisEditor(W.QGroupBox):
         self.device.currentIndexChanged.connect(self.changed)
         self.channel.currentIndexChanged.connect(self.update_limits)
         self.rebuild()
+        bind_restore(self.family, changed=lambda:self.rebuild(reset=False))
+        for field in (self.device,self.channel,self.clock):
+            bind_restore(field, after=(self.family,))
+        bind_restore(self.parameter, after=(self.family,self.channel,self.clock),
+                     changed=lambda:self.update_limits(notify=False))
+        for field in (self.start,self.stop):
+            bind_restore(field, after=(self.parameter,))
+        for field in (self.family,self.device,self.channel,self.parameter,self.clock,
+                      self.start,self.stop,self.points,self.settle):
+            bind_restore(field, finished=self.update_preview)
 
     def refresh_devices(self, workers):
         self.workers = workers
@@ -64,8 +75,11 @@ class AxisEditor(W.QGroupBox):
                 self.device.clear(); self.device.addItems(names)
                 if old: self.device.setCurrentText(old)
 
-    def rebuild(self):
+    def rebuild(self, *, reset=True):
+        previous=(self.device.currentText(),self.channel.currentData(),self.parameter.currentData())
         family = self.family.currentData()
+        keep_device=not reset and getattr(self,'_listed_family',None)==family
+        self._listed_family=family
         with QtCore.QSignalBlocker(self.device): self.device.clear()
         self.refresh_devices(self.workers)
         with QtCore.QSignalBlocker(self.channel):
@@ -74,10 +88,19 @@ class AxisEditor(W.QGroupBox):
         with QtCore.QSignalBlocker(self.parameter):
             self.parameter.clear()
             for key, p in model.PARAMETERS[family].items(): self.parameter.addItem(f'{p.title} ({p.unit})', key)
+        if not reset:
+            # Partial legacy UI state must not erase valid operation settings.
+            with QtCore.QSignalBlocker(self.device),QtCore.QSignalBlocker(self.channel),QtCore.QSignalBlocker(self.parameter):
+                if keep_device and previous[0] and self.device.findText(previous[0])<0:self.device.addItem(previous[0])
+                if self.device.findText(previous[0])>=0:self.device.setCurrentText(previous[0])
+                for box,value in ((self.channel,previous[1]),(self.parameter,previous[2])):
+                    index=box.findData(value)
+                    if index>=0:box.setCurrentIndex(index)
         for field in (self.device, self.channel, self.settle): field.setEnabled(family != 'spam')
-        self.range_changed()
+        if reset:self.range_changed()
+        else:self.update_limits(notify=False)
 
-    def update_limits(self):
+    def update_limits(self, *, notify=True):
         if self.parameter.currentData() is None: return
         p = model.spec(self.value())
         for field in (self.start,self.stop):
@@ -86,7 +109,7 @@ class AxisEditor(W.QGroupBox):
                 field.setSingleStep(float(model.resolution(self.value())))
         dds_frequency = model.is_dds_frequency(self.value())
         self.clock.setVisible(dds_frequency); self.clock_label.setVisible(dds_frequency)
-        self.changed.emit()
+        if notify:self.changed.emit()
 
     def update_preview(self):
         try:

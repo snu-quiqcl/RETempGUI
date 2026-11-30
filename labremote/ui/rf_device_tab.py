@@ -7,6 +7,7 @@ from labremote.runtime.parameters import LIBRARY
 from labremote.ui.widgets.step_control import StepControl, FREQUENCY_SCALES, FREQUENCY_DECIMALS
 from labremote.ui.widgets.rf_layout import value_with_unit
 from labremote.ui.theme import RF_INACTIVE_STYLE
+from labremote.ui.input_restore import bind_restore
 
 
 class RFDeviceTab(QtWidgets.QWidget):
@@ -157,7 +158,39 @@ class RFDeviceTab(QtWidgets.QWidget):
         self.worker.handle_changed.connect(lambda _:self._controls())
         self.worker.busy_changed.connect(lambda _:self._controls())
         self.timer=QtCore.QTimer(self);self.timer.setInterval(60000);self.timer.timeout.connect(self._poll);self.timer.start()
+        self._bind_input_restore()
         self._controls();self.worker.start()
+
+    def _bind_input_restore(self):
+        for path,row in self.rows.items():
+            if 'editor' not in row:continue
+            units=row.get('units');step=row['step']
+            if isinstance(step,QtWidgets.QSpinBox):
+                bind_restore(step, changed=lambda r=row:r['editor'].setSingleStep(r['step'].value()))
+            if units is None:continue
+            bind_restore(units, changed=lambda p=path:self._restore_input_unit(p))
+            bind_restore(row['editor'], after=(units,))
+            bind_restore(step.edit, after=(units,))
+            if step.units is not None:bind_restore(step.units, after=(units,))
+            if 'step_units' in row:
+                # Both power selectors express the same unit; the input is authoritative.
+                bind_restore(row['step_units'], after=(units,),
+                             changed=lambda r=row:r['step_units'].setCurrentText(r['units'].currentText()))
+
+    def _restore_input_unit(self,path):
+        """Restore metadata only; the persisted input already uses this unit."""
+        row=self.rows[path];unit=row['units'].currentText();editor=row['editor']
+        scale=FREQUENCY_SCALES.get(unit,1)
+        decimals=FREQUENCY_DECIMALS[unit] if unit in FREQUENCY_SCALES else (9 if unit=='Vpp' else 6)
+        # The initial AFG MHz input supports 0.1 Hz, including saved sub-Hz values.
+        if self.family=='afg2105' and path=='frequency' and unit=='MHz':decimals=7
+        editor.setDecimals(decimals)
+        editor.setRange(*self._input_bounds(path,scale,unit,editor.decimals()))
+        row['scale']=scale;row['unit']=unit
+        step=row['step'];step.target_unit=unit
+        if step.units is None:step.restore_unit(unit)
+        if 'step_units' in row:row['step_units'].setCurrentText(unit)
+        self._snapshot({},'RESTORE_INPUT')
 
     def _afg_apply_amplitude(self):
         from labremote.configuration.device_config import dbm_to_vpp

@@ -1,6 +1,7 @@
 """File-based main(devices) workflow editor and background execution."""
 from pathlib import Path
 from PyQt5 import QtCore, QtGui, QtWidgets
+from labremote.ui.input_restore import bind_restore
 from labremote.api.devices import SUPPORTED_FAMILIES
 from labremote.runtime.errors import OperationCancelled
 from labremote.runtime.workflow_runner import run_workflow
@@ -92,6 +93,7 @@ class WorkflowTab(QtWidgets.QWidget):
         layout.addWidget(self.status)
         layout.addWidget(self.source, 1)
         self.file_picker.currentIndexChanged.connect(self._choose_file)
+        bind_restore(self.file_picker, changed=self._restore_file_selection)
         self.load_button.clicked.connect(self.open_file)
         self.reload_button.clicked.connect(self.refresh_files)
         self.save_button.clicked.connect(self.save_code)
@@ -235,6 +237,15 @@ class WorkflowTab(QtWidgets.QWidget):
         target = previous or (str(self.workflow_root / 'read_windfreak.py') if (self.workflow_root / 'read_windfreak.py').exists()
                               else self.file_picker.itemData(0))
         if target: self.load_path(target, check_unsaved=False)
+
+    def _restore_file_selection(self):
+        # A restored filename and the editor must describe the same workflow.
+        # Never replace an unsaved document or a running workflow on a retry.
+        path=self.file_picker.currentData()
+        if self.still_running() or self.source.document().isModified():
+            self._select_current()
+        elif path and not self.load_path(path,check_unsaved=False):
+            self._select_current()
 
     def _choose_file(self, index):
         path = self.file_picker.itemData(index)

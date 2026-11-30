@@ -624,6 +624,17 @@ class FPGAAPI(DeviceAPI):
 
     def stop_decay(self):return self.worker.decay_runner.cancel()
 
+    def run_decay_scan(self,x_motor,y_motor,settings,*,z_motor=None):
+        number=settings.get('scan')
+        if type(number) is not int or number not in self.worker.decay_scan_runners:
+            raise ValueError('Decay Scan must be 1, 2, 3 or 4')
+        return self.worker.decay_scan_runners[number].start(x_motor,y_motor,settings,self.group,z_motor=z_motor)
+
+    def stop_decay_scan(self,number):
+        if type(number) is not int or number not in self.worker.decay_scan_runners:
+            raise ValueError('Decay Scan must be 1, 2, 3 or 4')
+        return self.worker.decay_scan_runners[number].cancel()
+
     def run_hom(self,*,settings=None,settings_file=None,directory=None):
         return self.worker.hom_runner.start(settings=settings,settings_file=settings_file,directory=directory,parent=self.group)
 

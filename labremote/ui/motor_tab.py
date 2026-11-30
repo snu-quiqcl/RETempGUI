@@ -1,5 +1,6 @@
 """Twelve motor rows, one InstrumentServer endpoint; common device APIs."""
 from PyQt5 import QtCore,QtWidgets
+from labremote.ui.input_restore import bind_restore
 from labremote.api.devices import device_api
 from labremote.configuration.device_config import load_device_config
 from labremote.runtime.parameters import LIBRARY
@@ -20,6 +21,7 @@ class MotorRow(QtCore.QObject):
         self.step=QtWidgets.QDoubleSpinBox();self.step.setDecimals(3)
         self.step.setRange(.001,self.editor.maximum()-self.editor.minimum());self.step.setValue(1.)
         self.step.valueChanged.connect(self.editor.setSingleStep)
+        bind_restore(self.step, changed=lambda:self.editor.setSingleStep(self.step.value()))
         self.target.setMinimumWidth(90);self.target.setMaximumWidth(130)
         self.target.setToolTip('Logical motor: '+name+' — server instrument name (editable while disconnected)')
         self.indicator=QtWidgets.QLabel('●');self.indicator.setFixedWidth(14)

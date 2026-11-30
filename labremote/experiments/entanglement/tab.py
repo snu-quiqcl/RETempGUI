@@ -4,6 +4,7 @@ from labremote.devices.fpga.mapping import settings_path
 from labremote.devices.fpga.mapping import bound_methods
 from pathlib import Path
 from PyQt5 import QtCore, QtWidgets
+from labremote.ui.input_restore import bind_restore
 from labremote.api.devices import device_api
 from labremote.data_paths import tab_data_directory
 from labremote.experiments.entanglement import config
@@ -37,6 +38,8 @@ class EntanglementTab(QtWidgets.QWidget):
         from labremote.ui.experiment_mapping import MappingEditor
         self.mapping=MappingEditor(worker,self.experiment,dict(basis='zz'),parent=self);form.addRow(self.mapping)
         self.basis.currentIndexChanged.connect(lambda:self.mapping.set_settings(dict(self.mapping.apply({}),basis=self.basis.currentData())))
+        bind_restore(self.basis, changed=lambda:self.mapping.set_settings(dict(self.mapping.apply({}),basis=self.basis.currentData())))
+        for field in (self.basis,*self.fields.values()):bind_restore(field, finished=self.update_trials)
         mapping_note=QtWidgets.QLabel(self.mapping_note)
         mapping_note.setWordWrap(True); form.addRow(mapping_note)
         for text,fn in [('Load settings',self.load),('Save settings',self.save),('Save settings as…',self.save_as)]:

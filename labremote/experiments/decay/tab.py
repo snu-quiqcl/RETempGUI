@@ -5,6 +5,7 @@ from labremote.devices.fpga.mapping import bound_methods
 from pathlib import Path
 from labremote.data_paths import decay_directory
 from PyQt5 import QtCore, QtWidgets
+from labremote.ui.input_restore import bind_restore
 from labremote.api.devices import device_api
 from labremote.experiments.decay import config
 from labremote.experiments.decay.plotting import DecayPlot
@@ -45,6 +46,7 @@ class DecayExperimentTab(QtWidgets.QWidget):
         self.status=QtWidgets.QLabel('Idle');self.status.setWordWrap(True);layout.addWidget(self.status)
         self.profile_note=QtWidgets.QLabel();self.profile_note.setWordWrap(True);layout.addWidget(self.profile_note)
         for key in ('SIGNAL_THRESHOLD','DECAY_THRESHOLD'):self.fields[key].valueChanged.connect(self.update_profile_note)
+        for key in ('SIGNAL_THRESHOLD','DECAY_THRESHOLD'):bind_restore(self.fields[key], finished=self.update_profile_note)
         self.mapping.changed.connect(self.update_profile_note)
         from matplotlib.figure import Figure
         from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg

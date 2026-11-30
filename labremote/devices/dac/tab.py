@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 import time
 from PyQt5 import QtCore, QtGui, QtWidgets as W
+from labremote.ui.input_restore import bind_restore
 from labremote.configuration.dac import DeviceConfig, configuration_path_setting
 from labremote.devices.dac.model import VoltageSet, example, load_preset, atomic_json, suggested_filename
 from labremote.devices.dac.sequence import VoltageSequence, SequenceRow, load_sequence, save_sequence, parse_rows
@@ -231,6 +232,7 @@ class DACPanel(W.QWidget):
             self.quick_layout.addWidget(box)
         self.step.valueChanged.connect(self.update_step) if not getattr(self,'_step_wired',False) else None
         self._step_wired=True;self.update_step(self.step.value())
+        bind_restore(self.step, changed=lambda:self.update_step(self.step.value()))
 
     def add_electrode(self,grid,e,row):
         label=W.QLabel(e.label if e.role=='outer' else e.id);label.setToolTip(f'{e.id}: chip {e.chip}, channel {e.channel}')

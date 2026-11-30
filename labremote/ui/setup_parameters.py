@@ -16,6 +16,7 @@ class SetupParameters(QtWidgets.QWidget):
         self._rendering=False
         self.setProperty('persistInput',False)
         self.rows=[];self.available=[];self.workers={};self.catalogs={}
+        self.config_snapshot=None;self.config_error=""
         self._saved_profiles=deepcopy(profiles or {})
         self.profiles_provider=lambda:self._saved_profiles
         self.device_note=''
@@ -47,7 +48,10 @@ class SetupParameters(QtWidgets.QWidget):
     def options(self,family,device=''):
         document=self.profile_documents().get(device) if family=='fpga' else None
         key=(family,device,json.dumps(document,sort_keys=True))
-        if key not in self.catalogs:self.catalogs[key]=catalogue(family,device,profile=document)
+        if self.config_snapshot is None:raise ValueError(self.config_error or "Setup 설정을 새로고침하세요.")
+        if key not in self.catalogs:
+            with operation_config(self.config_snapshot):
+                self.catalogs[key]=catalogue(family,device,profile=document)
         return self.catalogs[key]
 
     def refresh_devices(self,*_):
@@ -61,6 +65,10 @@ class SetupParameters(QtWidgets.QWidget):
                 except Exception as exc:warnings.append(f'{key}: {exc}')
         except Exception as exc:warnings.append(str(exc))
         self.available=sorted(self.workers)
+        self.catalogs.clear();self.config_snapshot=None;self.config_error=''
+        try:
+            with operation_config() as snapshot:self.config_snapshot=snapshot
+        except Exception as exc:self.config_error=str(exc)
         self.device_note='일부 장비 목록 확인: '+'; '.join(warnings) if warnings else '' if self.available else '현재 GUI에 연결된 장비가 없습니다.'
         self.render()
 
@@ -183,9 +191,10 @@ class SetupParameters(QtWidgets.QWidget):
         if select is None:select=self.table.currentRow()
         bars=(self.table.verticalScrollBar(),self.table.horizontalScrollBar())
         positions=[bar.value() for bar in bars]
-        self.catalogs={};self._rendering=True
+        self._rendering=True
         try:
-            with operation_config():self._render_rows(select)
+            if self.config_error:raise ValueError(self.config_error)
+            self._render_rows(select)
         except Exception as exc:self.info.setText('Setup 설정 확인: '+str(exc))
         finally:
             self._rendering=False

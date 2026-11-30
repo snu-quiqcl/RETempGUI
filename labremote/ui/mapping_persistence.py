@@ -15,6 +15,7 @@ def destination(view):
     elif name=='PulseExperimentTab':rel=f'characterization/{view.kind}_{ch}.json'
     elif name=='SpamScanTab':rel=f'characterization/spam_2d_{ch}.json'
     elif name=='DecayExperimentTab':rel=f'decay/{ch}_{view.mode}.json'
+    elif name=='DecayScanTab':rel=f'decay_scan/scan_{view.number}.json'
     elif name=='HOMTab':rel='hom/hom.json'
     elif name=='EntanglementTab':rel='entanglement/entanglement.json'
     elif name=='EntanglementNoMirrorTab':rel='entanglement_no_mirror/entanglement_no_mirror.json'
@@ -62,6 +63,7 @@ def bind(view):
             c=read(path)
             if c.get('document_type')=='entanglement_settings':c=c['settings']
             if type(view).__name__=='SpamScanTab':c=c['spam']
+            if type(view).__name__=='DecayScanTab':c=c['decay']
             for table in tables:
                 if not any(spec.path[0] in c for spec in routing.routes(table.experiment,c,table.mode,all_fields=True)):continue
                 table.set_settings(c)

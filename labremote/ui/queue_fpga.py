@@ -7,7 +7,7 @@ from labremote.devices.fpga.mapping import editing_settings,Profile,scope,OUTPUT
 from labremote.devices.fpga import routing
 from .experiment_mapping import MappingEditor
 
-KINDS = {'SpamScanTab':'spam','SecularScanPage':'secular','TwoRFCompensationPage':'micromotion','MotorScanTab':'scan','FluorescenceTab':'fluorescence','RabiTab':'rabi','DecayExperimentTab':'decay',
+KINDS = {'DecayScanTab':'decay','SpamScanTab':'spam','SecularScanPage':'secular','TwoRFCompensationPage':'micromotion','MotorScanTab':'scan','FluorescenceTab':'fluorescence','RabiTab':'rabi','DecayExperimentTab':'decay',
          'HOMTab':'hom','EntanglementTab':'entanglement','EntanglementNoMirrorTab':'entanglement_no_mirror','IonCheckTab':'ion_check',
          'MicromotionPage':'micromotion','PhaseShifterTab':'phase_shifter','PhaseHoldTab':'phase_shifter','PhaseRabiTab':'phase_shifter','HalfPiRamseyTab':'phase_shifter'}
 class QueueFPGASettings(W.QWidget):
@@ -48,6 +48,7 @@ class QueueFPGASettings(W.QWidget):
         p=self.parameters;c=p.get('settings',{});exp=self.experiment_name()
         if self.kind=='spam' and set(c)=={'EA','EC'}:return []  # Import one legacy set before editing pins.
         if p.get('kind')=='SpamScanTab':return [(('settings','spam'),c.get('spam',{}),'spam',None)]
+        if p.get('kind')=='DecayScanTab':return [(('settings','decay'),c.get('decay',{}),'decay',None)]
         if exp and exp!='setup':return [(('settings',),c,exp,p.get('mode',p.get('experiment_mode')))]
         # Custom workflows must declare their experiment settings explicitly.
         return [(('mapping_experiments',i,'settings'),v['settings'],v['experiment'],v.get('mode'))
@@ -153,6 +154,9 @@ class QueueFPGASettings(W.QWidget):
                     from labremote.experiments.phase_shifter.rabi import validate
                     validate(c)
                 else:config.validate(c)
+        elif parameters.get('kind')=='DecayScanTab':
+            from labremote.experiments.decay_scan.model import validate
+            with scope(profile,'decay'):validate(parameters['settings'])
         elif experiment in ('hom','entanglement','entanglement_no_mirror','decay'):
             from importlib import import_module
             model=import_module('labremote.experiments.'+experiment+'.config')

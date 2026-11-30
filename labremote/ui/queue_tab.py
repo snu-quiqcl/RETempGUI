@@ -117,19 +117,22 @@ class QueueTab(QtWidgets.QWidget):
         return item
 
     def edit_group(self,items,i,ref):
-        group=deepcopy(items[i]);dialog=QtWidgets.QDialog(self);dialog.setWindowTitle('Repeat Group');form=QtWidgets.QFormLayout(dialog)
+        group=deepcopy(items[i]);dialog=QtWidgets.QDialog(self);dialog.setWindowTitle('Repeat Group')
+        dialog.setProperty('persistInput',False)  # This group owns the draft, not global UI history.
+        form=QtWidgets.QFormLayout(dialog)
         name=QtWidgets.QLineEdit(group['name']);repeat=QtWidgets.QSpinBox();repeat.setRange(1,10000);repeat.setValue(group['repeat'])
         policy=QtWidgets.QComboBox();policy.addItem('Queue 중단','stop');policy.addItem('현재 반복 건너뛰기','skip_iteration');policy.setCurrentIndex(max(0,policy.findData(group['on_failure'])))
         form.addRow('그룹 이름',name);form.addRow('묶음 반복 N',repeat);form.addRow('실패 시 (자식 정책보다 우선)',policy)
         form.addRow(QtWidgets.QLabel('이온 loss·통신 오류 등 계속 진행 불가 결과는 항상 Queue를 중단합니다.'))
         buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel);buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);form.addRow(buttons)
-        if dialog.exec_()!=QtWidgets.QDialog.Accepted:return
         try:
+            if dialog.exec_()!=QtWidgets.QDialog.Accepted:return
             group.update(name=name.text().strip(),repeat=repeat.value(),on_failure=policy.currentData())
             candidate=deepcopy(self.jobs);candidate[ref[0]]=group
             validate_plan(dict(schema_version=2,repeat=self.repeat.value(),jobs=candidate))
             items[i]=group;self.dirty=True;self.refresh(ref)
         except Exception as exc:self.status.setText('설정 오류: '+str(exc))
+        finally:dialog.deleteLater()
     def install_workflow_menu(self,button,*,top_level=True):
         from labremote.runtime.re_workflows import entries,SPECS
         menu=QtWidgets.QMenu(button)
@@ -159,8 +162,10 @@ class QueueTab(QtWidgets.QWidget):
                     job.update(fpga_id=target,fpga_profiles={target:worker.profile.document()})
                 from labremote.ui.workflow_parameters import WorkflowJobDialog
                 dialog=WorkflowJobDialog(job,self,bindings_provider=self.bindings_provider)
-                if dialog.exec_()!=QtWidgets.QDialog.Accepted:return
-                job=dialog.job
+                try:
+                    if dialog.exec_()!=QtWidgets.QDialog.Accepted:return
+                    job=dialog.job
+                finally:dialog.deleteLater()
                 selected=self.selected()
                 top=selected[2][0] if selected else None
                 if not top_level and top is not None and is_group(self.jobs[top]):
@@ -175,8 +180,10 @@ class QueueTab(QtWidgets.QWidget):
         if is_group(items[i]):return self.edit_group(items,i,ref)
         from labremote.ui.workflow_parameters import WorkflowJobDialog
         dialog=WorkflowJobDialog(items[i],self,bindings_provider=self.bindings_provider)
-        if dialog.exec_()==QtWidgets.QDialog.Accepted:
-            items[i]=dialog.job;self.dirty=True;self.refresh(ref)
+        try:
+            if dialog.exec_()==QtWidgets.QDialog.Accepted:
+                items[i]=dialog.job;self.dirty=True;self.refresh(ref)
+        finally:dialog.deleteLater()
     def duplicate(self):
         selected=self.selected()
         if not self.still_running() and selected is not None:

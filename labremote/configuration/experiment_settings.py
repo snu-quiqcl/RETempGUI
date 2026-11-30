@@ -6,6 +6,7 @@ from labremote.devices.fpga.mapping import CURRENT,Profile,scope
 
 def infer(c,hint=None):
     if not isinstance(c,dict):return None
+    if 'decay' in c and isinstance(c['decay'],dict) and 'scan' in c:return 'decay_scan'
     if 'spam' in c and isinstance(c['spam'],dict):return 'spam_2d'
     if 'phase_outputs' in c:return 'phase_shifter'
     if 'mapping' in c and 'exposure_us' in c:return 'ion_check'
@@ -23,6 +24,8 @@ def infer(c,hint=None):
 def pack(c,hint=None):
     if not isinstance(c,dict):return deepcopy(c)
     exp=infer(c,hint)
+    if exp=='decay_scan':
+        result=deepcopy(c);result['decay']=pack(c['decay'],'decay');return result
     if exp=='spam_2d':
         result=deepcopy(c);result['spam']=pack(c['spam'],'spam');return result
     if not exp:return deepcopy(c)
@@ -39,6 +42,8 @@ def pack(c,hint=None):
 
 def unpack(c):
     if not isinstance(c,dict):return deepcopy(c)
+    if 'decay' in c and isinstance(c['decay'],dict) and 'scan' in c:
+        c=deepcopy(c);c['decay']=unpack(c['decay']);return c
     if 'spam' in c and isinstance(c['spam'],dict):
         c=deepcopy(c);c['spam']=unpack(c['spam']);return c
     block=c.get('fpga_mapping')
@@ -64,6 +69,7 @@ def read(path):
 def mapping_block(value):
     """Find the mapping owner in normal, SPAM scan and preset documents."""
     if not isinstance(value,dict):return None
+    if isinstance(value.get('decay'),dict):return mapping_block(value['decay'])
     if value.get('document_type')=='entanglement_settings':return mapping_block(value.get('settings'))
     if isinstance(value.get('spam'),dict):return mapping_block(value['spam'])
     block=value.get('fpga_mapping')

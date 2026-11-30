@@ -1,6 +1,7 @@
 """CCD-side controls; no device reads/waits on the GUI thread."""
 from types import SimpleNamespace
 from PyQt5 import QtCore, QtWidgets
+from labremote.ui.input_restore import bind_restore
 from labremote.api.devices import DeviceAPI
 from labremote.operation.oven_psu import control as power
 from labremote.operation.oven_relay import control as relay
@@ -50,6 +51,7 @@ class OvenPanel(QtWidgets.QGroupBox):
         self.profile = QtWidgets.QLabel()
         self.timeout_minutes.valueChanged.connect(self._profile);self.timeout_seconds.valueChanged.connect(self._profile)
         self.isotope.currentTextChanged.connect(self._profile)
+        for field in (self.isotope,self.timeout_minutes,self.timeout_seconds):bind_restore(field, finished=self._profile)
         self._profile()
         self.start_button = QtWidgets.QPushButton('Oven ON · timeout / STOP 종료')
         self.stop_button = QtWidgets.QPushButton('STOP / Oven OFF')

@@ -8,6 +8,7 @@ import time
 import numpy as np
 from labremote.runtime.parameters import LIBRARY
 from PyQt5 import QtCore, QtWidgets
+from labremote.ui.input_restore import bind_restore
 from labremote.api.devices import device_api, Devices
 from labremote.configuration.device_config import load_device_config
 from labremote.devices.fpga.controller import INPUTS
@@ -84,6 +85,7 @@ class MotorScanTab(QtWidgets.QWidget):
         for axis in 'xyz':
             self.fields[axis+'_step_um'].valueChanged.connect(lambda value,a=axis:self.step_changed(a,value))
             self.step_changed(axis,self.fields[axis+'_step_um'].value())
+            bind_restore(self.fields[axis+'_step_um'], changed=lambda a=axis:self.step_changed(a,self.fields[a+'_step_um'].value()))
         self.z_enabled.toggled.connect(self.controls)
         manual=QtWidgets.QHBoxLayout();settings.addLayout(manual)
         manual.addWidget(QtWidgets.QLabel('Z absolute target (µm)'))

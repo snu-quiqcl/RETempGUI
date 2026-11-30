@@ -23,6 +23,8 @@ class FPGAWorker(AcquisitionWorker):
         from labremote.experiments.characterization.shared.pulse_runner import PulseRunner
         from labremote.experiments.decay.runner import DecayRunner
         self.decay_runner=DecayRunner(self)
+        from labremote.experiments.decay_scan.runner import DecayScanRunner
+        self.decay_scan_runners={n:DecayScanRunner(self,n) for n in range(1,5)}
         from labremote.experiments.hom.runner import HOMRunner
         self.hom_runner=HOMRunner(self)
         from labremote.experiments.phase_shifter.runner import PhaseShifterRunner
