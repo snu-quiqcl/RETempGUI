@@ -191,6 +191,7 @@ class ExperimentWorkspace(ScrollTabs):
         from labremote.experiments.decay.tab import DecayExperimentTab
         from labremote.experiments.decay.config import MODES, LABELS
         from labremote.experiments.hom.tab import HOMTab
+        from labremote.experiments.g2.tab import G2Tab
         from labremote.experiments.entanglement.tab import EntanglementTab
         from labremote.experiments.ion_check.tab import IonCheckTab
         from labremote.experiments.micromotion.tab import MicromotionTab
@@ -216,6 +217,7 @@ class ExperimentWorkspace(ScrollTabs):
             pages=ScrollTabs();pages.settings_group='decay/'+chamber;decay.addTab(pages,chamber)
             for mode in MODES:self.add_slot(pages,LABELS[mode],lambda w,b,c=chamber,m=mode:DecayExperimentTab(w,c,m,host))
         self.add_slot(self,'HOM',lambda w,b:HOMTab(w,host))
+        self.add_slot(self,'g2',lambda w,b:G2Tab(w,host))
         self.add_slot(self,'Entanglement',lambda w,b:EntanglementTab(w,host))
         self.setTabText(self.indexOf(self.slots[-1]),'RE with flip mirror')
         from labremote.experiments.entanglement_no_mirror.tab import EntanglementNoMirrorTab

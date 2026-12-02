@@ -17,6 +17,7 @@ def destination(view):
     elif name=='DecayExperimentTab':rel=f'decay/{ch}_{view.mode}.json'
     elif name=='DecayScanTab':rel=f'decay_scan/scan_{view.number}.json'
     elif name=='HOMTab':rel='hom/hom.json'
+    elif name=='G2Tab':rel='g2/g2.json'
     elif name=='EntanglementTab':rel='entanglement/entanglement.json'
     elif name=='EntanglementNoMirrorTab':rel='entanglement_no_mirror/entanglement_no_mirror.json'
     elif name=='IonCheckTab':rel='ion_check/ion_check.json'

@@ -31,7 +31,7 @@ ROLE_KINDS = {**dict.fromkeys(_INPUT_ROLES, 'input'),
 for _role in _INPUT_ROLES:
     DEFAULT_ROLES.setdefault(_role, None)
 EXPERIMENTS = ('spin_echo', 'fluorescence', 'rabi', 'ramsey', 'spam', 'initialization', 'decay',
-               'hom', 'entanglement', 'entanglement_no_mirror', 'ion_check', 'micromotion', 'phase_shifter')
+               'hom', 'g2', 'entanglement', 'entanglement_no_mirror', 'ion_check', 'micromotion', 'phase_shifter')
 CURRENT = ContextVar('fpga_mapping', default=None)
 EDITING = ContextVar('fpga_settings_editor', default=False)
 
@@ -71,7 +71,7 @@ def compatible(experiment, role, pin):
         if experiment == 'ion_check' and role in ('AOMA','AOMB','AOMC') or experiment == 'hom' and role == 'AOMB':
             return hasattr(physical, pin + '_out')
         return capability(pin) == required
-    stopwatch = role == 'SYNC' or experiment in ('hom','decay','micromotion') or experiment in ('entanglement','entanglement_no_mirror') and role in ('PMTA','PMTC')
+    stopwatch = role == 'SYNC' or experiment in ('hom','g2','decay','micromotion') or experiment in ('entanglement','entanglement_no_mirror') and role in ('PMTA','PMTC')
     suffix = '_stopwatch_result' if stopwatch else '_counter_result'
     return hasattr(physical, pin + suffix)
 

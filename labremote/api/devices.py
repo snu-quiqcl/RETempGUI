@@ -640,6 +640,11 @@ class FPGAAPI(DeviceAPI):
 
     def stop_hom(self):return self.worker.hom_runner.cancel()
 
+    def run_g2(self,*,settings=None,settings_file=None,directory=None):
+        return self.worker.g2_runner.start(settings=settings,settings_file=settings_file,directory=directory,parent=self.group)
+
+    def stop_g2(self):return self.worker.g2_runner.cancel()
+
     def run_ion_check(self,*,settings=None,mode='workflow',directory=None):
         return self.worker.ion_check_runner.start(settings=settings,mode=mode,directory=directory,parent=self.group)
 

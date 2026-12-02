@@ -8,7 +8,7 @@ from labremote.devices.fpga import routing
 from .experiment_mapping import MappingEditor
 
 KINDS = {'DecayScanTab':'decay','SpamScanTab':'spam','SecularScanPage':'secular','TwoRFCompensationPage':'micromotion','MotorScanTab':'scan','FluorescenceTab':'fluorescence','RabiTab':'rabi','DecayExperimentTab':'decay',
-         'HOMTab':'hom','EntanglementTab':'entanglement','EntanglementNoMirrorTab':'entanglement_no_mirror','IonCheckTab':'ion_check',
+         'G2Tab':'g2','HOMTab':'hom','EntanglementTab':'entanglement','EntanglementNoMirrorTab':'entanglement_no_mirror','IonCheckTab':'ion_check',
          'MicromotionPage':'micromotion','PhaseShifterTab':'phase_shifter','PhaseHoldTab':'phase_shifter','PhaseRabiTab':'phase_shifter','HalfPiRamseyTab':'phase_shifter'}
 class QueueFPGASettings(W.QWidget):
     changed=QtCore.pyqtSignal()
@@ -135,6 +135,9 @@ class QueueFPGASettings(W.QWidget):
                 if parameters.get('kind')=='SpamScanTab':
                     from labremote.experiments.characterization.spam_scan.model import validate
                     validate(parameters['settings'])
+        elif experiment=='g2':
+            from labremote.experiments.g2.config import validate
+            with scope(profile,'g2'):validate(parameters['settings'])
         elif experiment=='secular':
             from labremote.experiments.micromotion.secular.config import validate
             with scope(profile):validate(parameters['settings'])

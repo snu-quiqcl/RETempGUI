@@ -53,6 +53,8 @@ def routes(experiment,c,mode=None,*,all_fields=False):
             add(('roles',role),role,'stopwatch' if role in ('PMT1','PMT2','SYNC') else 'fast output','측정' if role in ('PMT1','PMT2','SYNC') else '측정·종료 복구')
         for role in ('AUX1','AUX2'):
             if all_fields or get(c,('roles',role)):add(('roles',role),role,'slow output','시작·종료 출력',True)
+    elif experiment=='g2':
+        for role in ('PMTA','PMTC'):add(('inputs',role),role,'stopwatch','CW 검출 D1' if role=='PMTA' else 'CW 검출 D2')
     elif experiment=='hom':
         for role in ('PMTA','PMTC','SYNC'):add(('inputs',role),role,'stopwatch')
         for role in ('AOMA','AOMC','TRIG'):add(('outputs',role),role,'fast output','측정·종료 복구')
