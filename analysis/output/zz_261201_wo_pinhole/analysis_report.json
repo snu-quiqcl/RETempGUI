@@ -1,0 +1,986 @@
+{
+  "data_dir": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole",
+  "zz_runs": 15,
+  "completed_fpga_batches": 150,
+  "heralds": 92,
+  "ignored_non_zz": [],
+  "excluded_batches": [],
+  "state_order": [
+    "00",
+    "01",
+    "10",
+    "11"
+  ],
+  "state_definition": "EA, EC; 0=dark, 1=bright; PMT1+PMT2 > RE threshold",
+  "parity_definition": "Odd=P01+P10; even=P00+P11; odd+even=1; <ZZ>=even-odd",
+  "window_definition": "-W <= t_C-t_A < W; W=half width; full width=2W",
+  "bin_ns": 1.25,
+  "acquisition_half_width_ns": 37.5,
+  "windows_ns": [
+    1.25,
+    2.5,
+    3.75,
+    5.0,
+    6.25,
+    7.5,
+    8.75,
+    10.0,
+    11.25,
+    12.5,
+    13.75,
+    15.0,
+    16.25,
+    17.5,
+    18.75,
+    20.0,
+    21.25,
+    22.5,
+    23.75,
+    25.0,
+    26.25,
+    27.5,
+    28.75,
+    30.0,
+    31.25,
+    32.5,
+    33.75,
+    35.0,
+    36.25,
+    37.5
+  ],
+  "batch_size": 10,
+  "batch_window_ns": 37.5,
+  "confidence": 0.95,
+  "bootstrap": 500,
+  "seed": 261130,
+  "correction": "Joint multinomial MLE; individual run matrices M_EA x M_EC; p>=0, sum(p)=1",
+  "uncertainty": "Raw: Wilson. Corrected: parametric percentile bootstrap of RE multinomial and SPAM binomial counts.",
+  "decay_definition": "Sum PMTA/PMTC arrivals from each channel cutoff through bin 119; all completed batches, no delay postselection. Normalization: pooled counts / pooled actual attempts.",
+  "spam_trend_definition": "One measured EA/EC calibration pair per RE run; not a separate measurement per FPGA batch. Mean error=(P(bright|0)+P(dark|1))/2; fidelity=1-mean error.",
+  "spam_trend_uncertainty": "Conditional errors: Wilson intervals. Mean error/fidelity: conservative combination of Bonferroni-adjusted Wilson intervals; approximate coverage.",
+  "decay_totals": {
+    "n_completed_batches": 150,
+    "attempts": 450898250,
+    "n_heralds_acquired": 92,
+    "decay_counts_a": 288232,
+    "decay_per_attempt_a": 0.000639239562362462,
+    "decay_counts_c": 312981,
+    "decay_per_attempt_c": 0.0006941277771648038,
+    "decay_counts_total": 601213,
+    "decay_per_attempt_total": 0.001333367339527266
+  },
+  "assumptions": [
+    "Independent EA/EC SPAM errors; preparation and detection errors are not separated.",
+    "The selected events share a common underlying population in each fit.",
+    "Calibration for each RE run is its matching numbered SPAM run, measured after RE.",
+    "Postselection changes herald delay only; individual photon arrival times cannot be recovered.",
+    "Nested window estimates are correlated; bootstrap intervals are approximate, especially at boundaries.",
+    "ZZ populations alone do not determine entanglement fidelity."
+  ],
+  "full_window": {
+    "n_heralds": 92,
+    "count_00": 7,
+    "raw_00": 0.07608695652173914,
+    "raw_00_low": 0.03734355970961541,
+    "raw_00_high": 0.14881240077167257,
+    "spam_00": 0.04796678971087976,
+    "spam_00_low": 0.0,
+    "spam_00_high": 0.11217241535051463,
+    "count_01": 40,
+    "raw_01": 0.43478260869565216,
+    "raw_01_low": 0.338115688509212,
+    "raw_01_high": 0.536677536180217,
+    "spam_01": 0.4813735600574773,
+    "spam_01_low": 0.36760341764115656,
+    "spam_01_high": 0.587435885309197,
+    "count_10": 37,
+    "raw_10": 0.40217391304347827,
+    "raw_10_low": 0.307849587926185,
+    "raw_10_high": 0.5043402491079585,
+    "spam_10": 0.43511772344861505,
+    "spam_10_low": 0.32711848971029966,
+    "spam_10_high": 0.5321695808339024,
+    "count_11": 8,
+    "raw_11": 0.08695652173913043,
+    "raw_11_low": 0.04472118896379367,
+    "raw_11_high": 0.1623025674025895,
+    "spam_11": 0.03554192678302791,
+    "spam_11_low": 0.0,
+    "spam_11_high": 0.10340264999271571,
+    "count_odd": 77,
+    "raw_odd": 0.8369565217391304,
+    "raw_odd_low": 0.7482715701531196,
+    "raw_odd_high": 0.8986301022848312,
+    "spam_odd": 0.9164912835060923,
+    "spam_odd_low": 0.821750203989262,
+    "spam_odd_high": 0.9890684670618163,
+    "count_even": 15,
+    "raw_even": 0.16304347826086957,
+    "raw_even_low": 0.1013698977151689,
+    "raw_even_high": 0.25172842984688054,
+    "spam_even": 0.08350871649390768,
+    "spam_even_low": 0.010931532938183679,
+    "spam_even_high": 0.17824979601073812,
+    "raw_zz": -0.6739130434782608,
+    "spam_zz": -0.8329825670121846
+  },
+  "response_matrices": [
+    {
+      "run": "0001",
+      "matrix": [
+        [
+          0.902496,
+          0.026544000000000022,
+          0.05902400000000005,
+          0.0017360000000000032
+        ],
+        [
+          0.045503999999999996,
+          0.9214559999999999,
+          0.0029760000000000025,
+          0.060264000000000054
+        ],
+        [
+          0.04950399999999999,
+          0.0014560000000000011,
+          0.8929759999999999,
+          0.026264000000000023
+        ],
+        [
+          0.002496,
+          0.050544,
+          0.045024,
+          0.9117359999999999
+        ]
+      ]
+    },
+    {
+      "run": "0002",
+      "matrix": [
+        [
+          0.9099719999999999,
+          0.04144800000000003,
+          0.048300000000000044,
+          0.002200000000000004
+        ],
+        [
+          0.032028,
+          0.9005519999999999,
+          0.0017000000000000016,
+          0.047800000000000044
+        ],
+        [
+          0.056028,
+          0.002552000000000002,
+          0.9177,
+          0.04180000000000004
+        ],
+        [
+          0.0019720000000000002,
+          0.055448,
+          0.0323,
+          0.9081999999999999
+        ]
+      ]
+    },
+    {
+      "run": "0003",
+      "matrix": [
+        [
+          0.8986679999999999,
+          0.03202800000000003,
+          0.026712000000000024,
+          0.0009520000000000017
+        ],
+        [
+          0.043331999999999996,
+          0.9099719999999999,
+          0.0012880000000000012,
+          0.027048000000000023
+        ],
+        [
+          0.055332,
+          0.001972000000000002,
+          0.9272879999999999,
+          0.03304800000000003
+        ],
+        [
+          0.0026680000000000002,
+          0.056028,
+          0.044711999999999995,
+          0.9389519999999999
+        ]
+      ]
+    },
+    {
+      "run": "0004",
+      "matrix": [
+        [
+          0.8929999999999999,
+          0.041360000000000036,
+          0.03230000000000003,
+          0.0014960000000000028
+        ],
+        [
+          0.047,
+          0.8986399999999999,
+          0.0017000000000000016,
+          0.032504000000000026
+        ],
+        [
+          0.056999999999999995,
+          0.002640000000000002,
+          0.9177,
+          0.042504000000000035
+        ],
+        [
+          0.003,
+          0.057359999999999994,
+          0.0483,
+          0.923496
+        ]
+      ]
+    },
+    {
+      "run": "0005",
+      "matrix": [
+        [
+          0.86664,
+          0.03496000000000003,
+          0.03202800000000003,
+          0.0012920000000000023
+        ],
+        [
+          0.053360000000000005,
+          0.88504,
+          0.001972000000000002,
+          0.03270800000000003
+        ],
+        [
+          0.07536,
+          0.0030400000000000028,
+          0.9099719999999999,
+          0.03670800000000003
+        ],
+        [
+          0.00464,
+          0.07696,
+          0.056028,
+          0.9292919999999999
+        ]
+      ]
+    },
+    {
+      "run": "0006",
+      "matrix": [
+        [
+          0.8986879999999999,
+          0.03587200000000003,
+          0.03427200000000003,
+          0.0013680000000000025
+        ],
+        [
+          0.045312,
+          0.9081279999999999,
+          0.0017280000000000017,
+          0.03463200000000003
+        ],
+        [
+          0.053312,
+          0.002128000000000002,
+          0.9177279999999999,
+          0.03663200000000003
+        ],
+        [
+          0.0026880000000000003,
+          0.053871999999999996,
+          0.046272,
+          0.927368
+        ]
+      ]
+    },
+    {
+      "run": "0007",
+      "matrix": [
+        [
+          0.8779599999999999,
+          0.03760000000000003,
+          0.03549200000000003,
+          0.0015200000000000027
+        ],
+        [
+          0.06204,
+          0.9023999999999999,
+          0.0025080000000000024,
+          0.03648000000000003
+        ],
+        [
+          0.05603999999999999,
+          0.002400000000000002,
+          0.8985079999999999,
+          0.038480000000000035
+        ],
+        [
+          0.00396,
+          0.0576,
+          0.063492,
+          0.9235199999999999
+        ]
+      ]
+    },
+    {
+      "run": "0008",
+      "matrix": [
+        [
+          0.9119999999999999,
+          0.04370000000000004,
+          0.04608000000000004,
+          0.002208000000000004
+        ],
+        [
+          0.038,
+          0.9062999999999999,
+          0.0019200000000000018,
+          0.04579200000000004
+        ],
+        [
+          0.048,
+          0.002300000000000002,
+          0.91392,
+          0.04379200000000004
+        ],
+        [
+          0.002,
+          0.0477,
+          0.038079999999999996,
+          0.9082079999999999
+        ]
+      ]
+    },
+    {
+      "run": "0009",
+      "matrix": [
+        [
+          0.8555039999999999,
+          0.07311999999999996,
+          0.039312000000000034,
+          0.0033600000000000014
+        ],
+        [
+          0.058496000000000006,
+          0.8408800000000001,
+          0.0026880000000000025,
+          0.038640000000000035
+        ],
+        [
+          0.08049599999999998,
+          0.006879999999999996,
+          0.8966879999999999,
+          0.07663999999999996
+        ],
+        [
+          0.005503999999999999,
+          0.07912,
+          0.061312,
+          0.88136
+        ]
+      ]
+    },
+    {
+      "run": "0010",
+      "matrix": [
+        [
+          0.8873599999999999,
+          0.03572000000000003,
+          0.02643200000000002,
+          0.0010640000000000018
+        ],
+        [
+          0.05264,
+          0.9042799999999999,
+          0.0015680000000000015,
+          0.026936000000000022
+        ],
+        [
+          0.056639999999999996,
+          0.002280000000000002,
+          0.9175679999999999,
+          0.03693600000000003
+        ],
+        [
+          0.00336,
+          0.057719999999999994,
+          0.054432,
+          0.9350639999999999
+        ]
+      ]
+    },
+    {
+      "run": "0011",
+      "matrix": [
+        [
+          0.8798399999999998,
+          0.039312000000000034,
+          0.04888000000000004,
+          0.002184000000000004
+        ],
+        [
+          0.056159999999999995,
+          0.8966879999999999,
+          0.0031200000000000025,
+          0.04981600000000004
+        ],
+        [
+          0.06016,
+          0.0026880000000000025,
+          0.8911199999999999,
+          0.03981600000000003
+        ],
+        [
+          0.00384,
+          0.061312,
+          0.05687999999999999,
+          0.9081839999999999
+        ]
+      ]
+    },
+    {
+      "run": "0012",
+      "matrix": [
+        [
+          0.9215639999999999,
+          0.05151600000000004,
+          0.02318400000000002,
+          0.0012960000000000022
+        ],
+        [
+          0.032436,
+          0.902484,
+          0.0008160000000000008,
+          0.02270400000000002
+        ],
+        [
+          0.044435999999999996,
+          0.0024840000000000023,
+          0.942816,
+          0.05270400000000004
+        ],
+        [
+          0.001564,
+          0.043516,
+          0.033184,
+          0.9232959999999999
+        ]
+      ]
+    },
+    {
+      "run": "0013",
+      "matrix": [
+        [
+          0.87032,
+          0.057040000000000056,
+          0.03784000000000003,
+          0.0024800000000000043
+        ],
+        [
+          0.04968,
+          0.86296,
+          0.0021600000000000018,
+          0.03752000000000003
+        ],
+        [
+          0.07568,
+          0.004960000000000004,
+          0.90816,
+          0.05952000000000005
+        ],
+        [
+          0.00432,
+          0.07504,
+          0.05184,
+          0.90048
+        ]
+      ]
+    },
+    {
+      "run": "0014",
+      "matrix": [
+        [
+          0.877848,
+          0.029632000000000026,
+          0.03981600000000003,
+          0.0013440000000000023
+        ],
+        [
+          0.048152,
+          0.896368,
+          0.002184000000000002,
+          0.04065600000000003
+        ],
+        [
+          0.07015199999999999,
+          0.002368000000000002,
+          0.9081839999999999,
+          0.030656000000000027
+        ],
+        [
+          0.0038479999999999994,
+          0.071632,
+          0.049816,
+          0.927344
+        ]
+      ]
+    },
+    {
+      "run": "0015",
+      "matrix": [
+        [
+          0.912024,
+          0.038160000000000034,
+          0.05353600000000005,
+          0.002240000000000004
+        ],
+        [
+          0.04197599999999999,
+          0.9158399999999999,
+          0.002464000000000002,
+          0.053760000000000044
+        ],
+        [
+          0.043975999999999994,
+          0.0018400000000000016,
+          0.9024639999999999,
+          0.03776000000000003
+        ],
+        [
+          0.0020239999999999998,
+          0.04416,
+          0.041536,
+          0.9062399999999999
+        ]
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0001\\results.json",
+      "sha256": "60c2166836ab75860e9085c8985a5ab255350efbbff6b4d6c0d419c50a735472"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0001\\configuration.json",
+      "sha256": "e98cadf64c7cf8a33d7d469ab8ea7c73fe8418d17f219d85e5970ba48bd5935e"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0001\\points.json",
+      "sha256": "fd8c63051b1b5efdde0613db0ba71455c202bf41f639c065facb9af81e47c0e6"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0001\\result.json",
+      "sha256": "e92e8fab4193ca5d8fc9315e2a7e4c660a60bb64bea66e556d688514744a8dc6"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0001\\configuration.json",
+      "sha256": "43aa37619e038d3830d8a07ec31d6f3d88c3afe9a473aeb5ffd6d025ec649b38"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0001\\points.json",
+      "sha256": "2ca7ef8dad9ae38e21f2439e8f06c1cb01b98ee47faf72605cafbfe14a65f709"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0001\\result.json",
+      "sha256": "442163f718a71a2e42b2c467496340c2a94d4f4bb7fc278ff1b650f2689d2308"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0002\\results.json",
+      "sha256": "452d5ca6cd567c086aef60c3fbbb8b81057867d9feefaca4bcc8bdf243af828a"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0002\\configuration.json",
+      "sha256": "cb29eb5554f6b1f1ada316ee9de1fd66f344a5fc05ce42d04c896798bf44fc04"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0002\\points.json",
+      "sha256": "e209a6b529c02a128c68127b432f6424d6aa83d810e1063edcaad39924343d61"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0002\\result.json",
+      "sha256": "d519e212cf1d55d84c74dee9f6fd8d3ada6f8376bb0ca65bd35caf0d07b61c88"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0002\\configuration.json",
+      "sha256": "fe2c71bde435ad9fd525bb39f73d340518f96d5e99450613cacbb55d851b0632"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0002\\points.json",
+      "sha256": "d3770dc54f24f6b0e14bd1e2e4179fdb9de6b91923a96113e325923c6458406b"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0002\\result.json",
+      "sha256": "7d45ae07e2f47814c2891c748322e037da7c598e90fdec980c48f94c6654c9e3"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0003\\results.json",
+      "sha256": "983d4cd37d3d13a33b41762a9e52d9a7bacd9190bfd483201f260ea8a33a7b4f"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0003\\configuration.json",
+      "sha256": "eee1c685cbd7cd86f44b05b3b7efc39667c35fa2ae329f3d2e115b7fd95420a0"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0003\\points.json",
+      "sha256": "9a987ff1eefbf48ab5516090dd27b82ee29ed44b9d58349f49b0ea68a6a666dc"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0003\\result.json",
+      "sha256": "5149b6a9eda7553994eec6de403d1762b5628895a6ca69210238d57df72f8088"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0003\\configuration.json",
+      "sha256": "6b86631f54b993efc4f7c2c1af3cd22e7318d2731e0337d12ffe3a5e7f7a6467"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0003\\points.json",
+      "sha256": "f4bb2e6aa167d1380dc01f52d41be8d663985cfbfe5a51173e941692edb367e5"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0003\\result.json",
+      "sha256": "ba21440f56669f6c0e47aef1b89939db772c1fd685a11f3ce30d17c872b313e8"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0004\\results.json",
+      "sha256": "86126e1def75097c4f3b7caa310d2153ec27bb914941f4c0a6d47b7b8adede42"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0004\\configuration.json",
+      "sha256": "a21576a9db1247303018129b56aa3b3d9c8221b0e8df0accaac03e5624c48b2d"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0004\\points.json",
+      "sha256": "e87710b38378353cb91d7405a179238c63b9bc8b1d250b2383fdafd6c73379c0"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0004\\result.json",
+      "sha256": "92407937a48b410a6eed4cd6cd90d73781ddefa7ee7b2cd3f6528326a0f2498c"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0004\\configuration.json",
+      "sha256": "9caa6009bd11548f9938768bfa9d0a905314b2c7378845056373a2a1fa82f3a3"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0004\\points.json",
+      "sha256": "9797c02dbef7f04556fb33e0192e1de0f625b6767c28799581ecedcd95004364"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0004\\result.json",
+      "sha256": "fa7c6a7dc3b1850e93ddd4a4741b41622a228f6d63ab02f969256669d76942f9"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0005\\results.json",
+      "sha256": "fc18d7fec57a233cb3bd452ebc035a7d3fd065577b47516e573459ae03e746a9"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0005\\configuration.json",
+      "sha256": "8af2cd0ad5b95b1a3669a4a80b6da652476913de040fa96e50b770bf6c858111"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0005\\points.json",
+      "sha256": "d226309985b4f340ab98adaac55a2840084d055fe5891e105a74a1eb3866d8de"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0005\\result.json",
+      "sha256": "3436fb534b2ee2d4956f2dd7c75e291a31fa99bc685732b64731174b31390980"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0005\\configuration.json",
+      "sha256": "ac311c981f8d733a3e0a4e02029432929f21dc2b1b9acb90dab69c957deb38f1"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0005\\points.json",
+      "sha256": "0cf8154f1410db28ae357068fdb44748cbd9835774316a9bdc0b0186b947f635"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0005\\result.json",
+      "sha256": "c56a921714d25d388e92d9bde01d2d74325760bfc142ff6569473458fdad22dc"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0006\\results.json",
+      "sha256": "e8a34d1d9dc065cb4f4e96497368f9136b12ef56feb82e155109406b72720e9c"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0006\\configuration.json",
+      "sha256": "1c6d4fdf82a0c1e17df196be38a1bb0c3d23a2165870d1a4eb6ca2c342cbfa78"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0006\\points.json",
+      "sha256": "af7a903f6e3c7100350cb19955cd7c226264b1808593a6e1eb49c7097c354675"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0006\\result.json",
+      "sha256": "4dd3660079c9237162b2d81bee61a3cab2666cd7073e9185e65f52b06e6991d3"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0006\\configuration.json",
+      "sha256": "cae02364097f1aae2656a65db1eb508f14c049eff517b0f5b087e14a68a989fd"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0006\\points.json",
+      "sha256": "9de084c4896b2e40fee2c219a1d7d3fe8a297958a1a60ffc78c0114582e5b9e4"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0006\\result.json",
+      "sha256": "dc50cfed220b60c56ba7a1934606f0458b37cc3b8f2d8b7584e270503f146b21"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0007\\results.json",
+      "sha256": "abfbc428fab5b0a0ea00df6a660ea28670fbbefa0616e7b774f485a46ec51737"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0007\\configuration.json",
+      "sha256": "6d7685aafbbd70a97df118324a4d21a306b3ab7a0a1c67d845b15fc59e7f96c0"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0007\\points.json",
+      "sha256": "8dc2fd5d21adf9bd42e3df5e2478c79bc214a7ad84c3645662c4ebba435f4b73"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0007\\result.json",
+      "sha256": "15d9e9a6746bcb7c95539cb1aaaf0b6278c7331d8e2bb01127a4bf4da6963ae7"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0007\\configuration.json",
+      "sha256": "cc6c7b8410345896c061d7b65d1da9ee29a607f8cf93442d2d2e7b0b85b733d9"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0007\\points.json",
+      "sha256": "a999127904adc1a9a0dcd1e84ef8f25d7ee610202bc7f4e20091c8917f9b4796"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0007\\result.json",
+      "sha256": "5fa8d10a061f87f7aabc43e704426eb6db45e1f7f3b556577006f0b5481bed10"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0008\\results.json",
+      "sha256": "3ccfbe15573ab048de74202244afd8c959aec887a0a6b6c4cac05600bd55a3da"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0008\\configuration.json",
+      "sha256": "9cbc7de011c423897e9a8f24ebdaac5202368581e52aa9610a435447d7a1c9ac"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0008\\points.json",
+      "sha256": "4a9bc119fbf9d17e3f85658636b6ded2e3226480aff08fc5e3a69546fd897acf"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0008\\result.json",
+      "sha256": "1bcafaea9e06036127092da2852b234926535a7be1a80d5694e39a6a7618949f"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0008\\configuration.json",
+      "sha256": "58b9d483d37b1af8a1f60819617a70aa6b8b8fd6e17a61bd24a6c92c58d18624"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0008\\points.json",
+      "sha256": "329f50cdfcd642ff4461b25123a2aca2bace9c2ad75071ab32ce44798a9a1c8a"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0008\\result.json",
+      "sha256": "f69a0d55c016f0aff3499a5cb4d3ae1ef9faffac0fa4430c2ddc0f1f3b1049b8"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0009\\results.json",
+      "sha256": "18f7058989680ab6dec93229ffb43a84554c6e4bc25ee0312414b406f0eb3d1d"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0009\\configuration.json",
+      "sha256": "098ce09a5bd12f00c60a0bee3a6acec8f1a242c16d4bd6023c9b8c3a3be7501c"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0009\\points.json",
+      "sha256": "cb3e5dfa914a68e8f6256abf8c9f49b30fd755db04e428ef53f16da8c44a8ac8"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0009\\result.json",
+      "sha256": "21d3efed6755f66f0712660fafa029abae92b2a0aa4c92c1e15678c54b10e47e"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0009\\configuration.json",
+      "sha256": "e814ea4861d0022c9dc105e00ed2ee60d2223c32a34d212e82e592b6899838a1"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0009\\points.json",
+      "sha256": "ac07bf51b893147aae6dd886f9d5b6deca407c3128bd22bfc1f6dca969492fe0"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0009\\result.json",
+      "sha256": "5e8d2ebaf5c0b28526657f07de6e97ff5fd8088d47244c58bd24437a6d42784f"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0010\\results.json",
+      "sha256": "601442d333890af74a8219b81bea2affa8d7560da07b61441693a1952d3c6c58"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0010\\configuration.json",
+      "sha256": "ef4c4d0396633e1e68d6076e5958a93344e87e721e6327431b1457cd4e4d58b2"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0010\\points.json",
+      "sha256": "c21d3f2863a77b1d2ecf009e6aa315e16ac62e61299581666ad94eb972eed2e1"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0010\\result.json",
+      "sha256": "eccb18497a8a4ecc4160513e34dcc7f8a7d8f85e699e10781f1c3dcb175ec65b"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0010\\configuration.json",
+      "sha256": "a611648f77e8078e163f3449c7590090dc4ebfdb4238f56afa83b9989de4ec78"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0010\\points.json",
+      "sha256": "806e8c7e91c6f36b22a4f206beca744b8985ccd5e64f94970d8f75a49255c69e"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0010\\result.json",
+      "sha256": "cce705874bb2f8d4f00780e8da76fb30f5795dc08d9b5e312a13f382fc89d0d3"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0011\\results.json",
+      "sha256": "bff373b19e8c119644c21ad1eec5544172d7dcde0a4ad3f2f793263c90dfa196"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0011\\configuration.json",
+      "sha256": "c70167277c73b130525d63bec8e74d501550fe8960c0f891408236e6cd7eb311"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0011\\points.json",
+      "sha256": "66225757ee103ce639b2c05f92ab36c770520a3316767c599908123e0f84eaf0"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0011\\result.json",
+      "sha256": "9bbdd85b3abab60145db8b4cddaab8cbc2b2749398a7ade0f84eaadd7d3aa8a6"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0011\\configuration.json",
+      "sha256": "33f0e2a20654430b2cc5f30ac9082923e0835b96650eda7b3d9b98b3a125567f"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0011\\points.json",
+      "sha256": "76bcfaf9eceb38dfee16f81755c1c759ed305e6e76bb559c56babb6e7fe4bd78"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0011\\result.json",
+      "sha256": "071b9d8a9c050bafaded5abed4e5bca15bb1e46ced3bc6343974c1175decda40"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0012\\results.json",
+      "sha256": "45fc1f1af5d70933963707f8a327c3ebf1f710f5f32dd8c2e3eaa85824bc36d6"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0012\\configuration.json",
+      "sha256": "c609a7afb965725ec86f83b1bbf1a343de55a8f1b540d4c63a319c143602873a"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0012\\points.json",
+      "sha256": "d6055e0a0171086c04035f31c395bcc229a4a19e382bce34801007aaef4f4f2d"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0012\\result.json",
+      "sha256": "1f813df1e8ed825ab43d4b198f4a3b5ccfd73de7b7c0501b7a061925ba11867b"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0012\\configuration.json",
+      "sha256": "09bf6ef5238041056822ed679aa9d110a427e4cf9257053c0b87ecf2c3010fe9"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0012\\points.json",
+      "sha256": "6b04442b8be336784f371422da539259a91b1fdb62c3be3423a88ba34b5ff627"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0012\\result.json",
+      "sha256": "3f5338e9f06623673cfbb0ad22e7900e053eaef1908a99710abac2e408379dbb"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0013\\results.json",
+      "sha256": "6c2bf2f9d4c720e94fce43fce58478b72b821abd7224063dc9a2940fc322b540"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0013\\configuration.json",
+      "sha256": "288303f69796bce237905de3537e38ab78588445e14e989308fe60de5b73b169"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0013\\points.json",
+      "sha256": "b9ab8eb594aa865c6a11bb6bf12960d113b1d22ac7e36f035b91cc5b797b6604"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0013\\result.json",
+      "sha256": "6be00e14e54d5a0772d4055d19ece82639600167a9f44c17c5e4295c8cfab77b"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0013\\configuration.json",
+      "sha256": "d71eab41d8c1e9b8af8eaec23f79d07d82b1436d72804e9312c1b2bf5398d011"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0013\\points.json",
+      "sha256": "2e9d5e1a8bd65e1bf2e9c30813b5e60a1eeac814f5c6a3b78d8e791092beb648"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0013\\result.json",
+      "sha256": "c392664dd322a18b73edc3cac700a293539b30e66a57ece96b73fa4565fa051c"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0014\\results.json",
+      "sha256": "3fd3349e5e89e8fe54115412bb524688247da246d670bd90900de34bceba122b"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0014\\configuration.json",
+      "sha256": "0380bd72f443e45cf496cd5f0dc17a089e8e79d101eb7d90a5fc370779099edd"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0014\\points.json",
+      "sha256": "0125b1e7642f04eef1dc6dadb973171cad7c8671cc56404a6f2e853d934f39c2"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0014\\result.json",
+      "sha256": "c46afab965bc7fda050bcec35839e18d914c2c424ae811092d6b7e85bd7b302c"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0014\\configuration.json",
+      "sha256": "68d65d2c216cca556c472750606051bc0992dd7a52ceb74cd2c5818086c48ac7"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0014\\points.json",
+      "sha256": "3a0f96860cf94deee484c7cdd77630392f9703f237321f1ee6affe49c791560f"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0014\\result.json",
+      "sha256": "3285a6cbaae95d5143b6dc697142c63abf3e7c19369c46b7eacdc185d784cc27"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\re\\0015\\results.json",
+      "sha256": "5966944db4838962ff515d09158b12313068ae4457a7ed7b47e26ba5cf83389e"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0015\\configuration.json",
+      "sha256": "b2a5c997db94e28d9a2c667cb270359089bdeee1a881252c7e4132d4f633cf47"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0015\\points.json",
+      "sha256": "6455acbe4520137a24e82990150732e3f0b5edd27747ce8506df70f6460fdafe"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ea\\0015\\result.json",
+      "sha256": "a472d3becffda9573285ebd0e5bc9383162cd331d6bacf028897bb5623c15465"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0015\\configuration.json",
+      "sha256": "2bf41b7c89ae08d35f8713e958469b400ac7652f56a66335fb7e431124763709"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0015\\points.json",
+      "sha256": "5fc91a4492d96b2e12a0d20ce46aac7c65613683c18a9c032071ffe20bb41183"
+    },
+    {
+      "path": "D:\\coding\\QCODES\\RETempGUI\\RETempGUI\\RETempGUI\\labremote\\data\\re\\261201_wo_pinhole\\spam_ec\\0015\\result.json",
+      "sha256": "0db758f340fbd75f8477a7046f4c4a7f2b7d617ad87df5f0e1169f9b0b3a6654"
+    }
+  ]
+}
