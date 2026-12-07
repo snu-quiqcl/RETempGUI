@@ -8,6 +8,20 @@ from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgra
 def build_program(settings,route):
     from labremote.experiments.characterization.shared.config import sequence_hardware
     mapped=sequence_hardware(route,include_output=False);s=SequencerProgram()
+    from .timing import fixed_clocks, FIXED_TAG
+    clocks=fixed_clocks(settings)
+    if clocks is not None:
+        s.load_immediate(reg[0],0)
+        s.load_immediate(reg[1],clocks)
+        s.repeat_measurement=s.trigger_out([mapped.PMT_counter_reset])
+        s.set_output_port(hd.counter_control_port,[(mapped.PMT_counter_enable,1)])
+        s.wait_n_clocks(clocks-10)
+        s.set_output_port(hd.counter_control_port,[(mapped.PMT_counter_enable,0)])
+        s.read_counter(reg[2],mapped.PMT_counter_result)
+        s.write_to_fifo(reg[0],reg[1],reg[2],FIXED_TAG)
+        s.add(reg[0],reg[0],1)
+        s.branch_if_less_than('repeat_measurement',reg[0],settings['num_average']);s.stop()
+        return s
     s.load_immediate(reg[0],0)
     s.repeat_measurement=s.trigger_out([mapped.PMT_counter_reset])
     s.set_output_port(hd.counter_control_port,[(mapped.PMT_counter_enable,1)])
@@ -33,15 +47,17 @@ def analyze(counts,exposure_ms):
         window=np.hanning(n);spectrum=np.fft.rfft((counts-mean)*window)
         frequency=np.fft.rfftfreq(n,d=dt)
         power=abs(spectrum)**2/((1/dt)*np.sum(window**2))
-        # Match the supplied script's one-sided normalization exactly.
-        power[1:-1]*=2
+        # Odd lengths have no Nyquist bin: their last positive bin also doubles.
+        power[1:-1 if n%2==0 else None]*=2
         if np.any(power[1:]>0):peak=float(frequency[np.argmax(power[1:])+1])
     return dict(time_ms=np.arange(n)*exposure_ms,counts=counts,histogram_x=x,histogram=histogram,poisson=expected,
                 frequency_hz=frequency,power=power,summary=dict(samples=n,mean_count=mean,std_count=float(counts.std()),peak_hz=peak,
                 nominal_sample_interval_ms=exposure_ms,fft_timebase='Nominal exposure spacing; inter-batch host gaps excluded'))
 
 
-def draw(figure,data):
+def draw(figure,data,selected=-1,histogram=False):
+    if 'batch_numbers' in data:
+        return draw_batches(figure,data,selected,histogram)
     figure.clear();axes=figure.subplots(3,1)
     axes[0].plot(data['time_ms'],data['counts'],lw=.8);axes[0].set(xlabel='Time (ms)',ylabel='PMT Counts')
     axes[1].bar(data['histogram_x'],data['histogram'],label='Measured',color='skyblue')
@@ -51,3 +67,48 @@ def draw(figure,data):
     axes[2].plot(data['frequency_hz'],data['power']);axes[2].set(xlabel='Frequency (Hz)',ylabel='Normalized Power')
     for ax in axes:ax.grid(alpha=.3)
     figure.tight_layout()
+
+
+def draw_batches(figure,data,selected=-1,histogram=False):
+    from .bands import archive_bands, selected_batch
+    figure.clear()
+    current=selected_batch(data,selected)
+    if histogram:
+        ax=figure.subplots()
+        if current is not None:
+            ax.bar(current['histogram_x'],current['histogram'],label='Measured')
+            ax.plot(current['histogram_x'],current['poisson'],label='Poisson')
+            ax.legend();ax.set(xlabel='Counts / sample',ylabel='Occurrences',title='Selected batch · Histogram')
+        else:ax.text(.5,.5,'No completed batch',ha='center',transform=ax.transAxes)
+        figure.tight_layout();return
+    axes=figure.subplots(2,2);trace,spectrum,trend,mean=axes.flat
+    bands=archive_bands(data);numbers=data['batch_numbers']
+    colors=['#69dccb','#f3c46b','#d6a2f3','#76baff','#ff8fa3','#8ddce8']
+    if current is not None:
+        trace.plot(current['time_ms'],current['counts'],lw=.7)
+        trace.axhline(current['summary']['mean_count'],ls='--',lw=.8,label=f"Mean {current['summary']['mean_count']:.4g}")
+        trace.legend(fontsize='small')
+        f,p=current['frequency_hz'],current['power'];spectrum.plot(f,p,lw=.8)
+        for i,b in enumerate(bands):
+            if not b['enabled']:continue
+            color=colors[i%len(colors)];lo,hi=b['low_hz'],b['high_hz']
+            x=np.r_[lo,f[(f>lo)&(f<hi)],hi]
+            spectrum.fill_between(x,np.interp(x,f,p),color=color,alpha=.35)
+            spectrum.axvspan(lo,hi,color=color,alpha=.08)
+        selected_number=numbers[selected%len(numbers)]
+        for ax in (trend,mean):ax.axvline(selected_number,color='gray',alpha=.35,lw=.8)
+    else:trace.text(.5,.5,'Waiting for a completed batch',ha='center',transform=trace.transAxes)
+    for i,b in enumerate(bands):
+        if b['enabled']:
+            trend.plot(numbers,data['batch_band_power'][:,i],'.-',color=colors[i%len(colors)],
+                       label=f"{b['name']} {b['low_hz']:g}–{b['high_hz']:g} Hz")
+    if any(b['enabled'] for b in bands):trend.legend(fontsize='small')
+    mean.plot(numbers,data['batch_mean_count'],'.-',color='#76baff')
+    trace.set(title='Selected batch · PMT counts',xlabel='Time within batch (ms)',ylabel='Counts / sample')
+    spectrum.set(title='Selected batch · PSD',xlabel='Frequency (Hz)',ylabel='PSD (counts²/Hz)',xlim=(0,500/float(data['sample_interval_ms'])))
+    trend.set(title='Integrated PSD by batch',xlabel='Batch',ylabel='Band power (counts²)')
+    mean.set(title='Mean count by batch',xlabel='Batch',ylabel='Counts / sample')
+    from matplotlib.ticker import MaxNLocator
+    for ax in (trend,mean):ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+    for ax in axes.flat:ax.grid(alpha=.25)
+    figure.tight_layout(h_pad=2.5,w_pad=2.4)

@@ -29,7 +29,7 @@ def save(path,value):
 def validate_settings(value):
     if not isinstance(value,dict):raise ValueError('Expected fluorescence settings object')
     keys={'schema_version','chamber','exposure_ms','num_average','num_repeat','timeout_s'}
-    if set(value)-{'roles'}!=keys or value['schema_version']!=1 or value['chamber'] not in ('EA','EC'):raise ValueError('Invalid fluorescence schema/chamber/fields')
+    if set(value)-{'roles','frequency_bands','sample_interval_us'}!=keys or value['schema_version']!=1 or value['chamber'] not in ('EA','EC'):raise ValueError('Invalid fluorescence schema/chamber/fields')
     for key in ('num_average','num_repeat'):
         if type(value[key]) is not int or not 1<=value[key]<=65535:raise ValueError(key+' must be an integer in 1..65535')
     if 'roles' in value: validate_route(value['roles'])
@@ -39,7 +39,12 @@ def validate_settings(value):
         v=value[key]
         if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or not lo<=v<=hi:raise ValueError('Invalid '+key)
     if not math.isclose(value['exposure_ms']*10,round(value['exposure_ms']*10),abs_tol=1e-8):raise ValueError('Exposure must be a multiple of 0.1 ms')
-    if value['timeout_s']<=value['exposure_ms']*value['num_average']/1000:raise ValueError('Per-batch timeout must exceed nominal acquisition time')
+    from labremote.experiments.characterization.fluorescence.timing import interval_ms
+    from labremote.experiments.characterization.fluorescence.bands import validate_bands
+    dt_ms=interval_ms(value)
+    validate_bands(value.get('frequency_bands',[]),500/dt_ms)
+    if any(b['enabled'] for b in value.get('frequency_bands',[])) and value['num_average']<3:raise ValueError('Band PSD requires at least 3 samples per batch')
+    if value['timeout_s']<=dt_ms*value['num_average']/1000:raise ValueError('Per-batch timeout must exceed acquisition time')
     return deepcopy(value)
 
 

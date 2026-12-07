@@ -10,6 +10,8 @@ def acquire(controller,settings,route,cancelled,on_rows,on_batch):
     from labremote.experiments.characterization.fluorescence.model import build_program
     device=controller.device;controller._idle()
     program=build_program(settings,route)
+    from .timing import fifo_signature
+    timing_word,tag=fifo_signature(settings)
     def check():
         if cancelled.is_set():raise OperationCancelled('Fluorescence cancelled')
     def length():
@@ -39,7 +41,7 @@ def acquire(controller,settings,route,cancelled,on_rows,on_batch):
                     if time.monotonic()>deadline:raise TimeoutError('Fluorescence FIFO timeout')
                     n=min(500,available);rows=read(n)
                     valid=all(all(type(v) is int and 0<=v<=65535 for v in row) and
-                              row[0]==received+i and row[1]==round(settings['exposure_ms']*10) and row[3]==10
+                              row[0]==received+i and row[1]==timing_word and row[3]==tag
                               for i,row in enumerate(rows)) and received+n<=settings['num_average']
                     on_rows(batch,rows,valid)  # Persist even malformed rows for diagnosis.
                     if not valid:raise RuntimeError('Unexpected fluorescence FIFO indices/timing/tag')
