@@ -1,5 +1,6 @@
 """Ramsey sweep with clock-compensated, FPGA-local long precession steps."""
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram, reg
+from labremote.devices.fpga.auxiliary import set_level
 
 def delay_clocks(s, ticks, label):
     """Emit exactly ticks clocks; reg13 is private scratch, not a scan counter.
@@ -53,6 +54,7 @@ def build_program(config,hd):
     max_count_R = reg[12]
     s = SequencerProgram()
     s.set_output_port(hd.MW_port, [(Microwave_12_6GHz, 0)])
+    set_level(s, config['roles'].get('AUX'), 1)
     s.load_immediate(number_of_runs_R, 0, 'number_of_runs_R is the number of runs done')
     s.load_immediate(control_free_precession_R, 0, 'count_initalization_R will be used to count the loop of initialization timer')
     s.repeat_run = s.load_immediate(count_measured_PMT_R, 0, 'count_measured_PMT_R will be used to count the measured result of PMT')
@@ -69,6 +71,8 @@ def build_program(config,hd):
     s.set_output_port(hd.external_control_port, [(AOM_on_off, 0)], 'End Initialization')
     s.wait_n_clocks(T_wait_for_aom_off, 'Wait for the AOM completely off')
     s.set_output_port(hd.external_control_port, [(EOM_2_1GHz, 0)], 'End Initialization')
+    # Stay OFF across both pi/2 pulses, free precession and ensuing detection.
+    set_level(s, config['roles'].get('AUX'), 0)
     s.first_microwave = s.set_output_port(hd.MW_port, [(Microwave_12_6GHz, 1)], 'Start half pi control')
     s.wait_n_clocks(half_pi_time - 2, 'Interval for 5000 * 10 ns = 50 us')
     s.branch_if_equal('second_microwave', control_free_precession_R, 0, 'Microwave is off when counter is 0')
@@ -93,6 +97,7 @@ def build_program(config,hd):
     s.add(count_detection_R, count_detection_R, 1, 'count_detection_R++')
     s.branch_if_less_than('repeat_detect', count_detection_R, T_det_repeat, 'Wait for 1ms')
     s.set_output_port(hd.counter_control_port, [(hd.PMT_counter_enable, 0)], 'Stop counter')
+    set_level(s, config['roles'].get('AUX'), 1)
     s.read_counter(count_measured_PMT_R, hd.PMT_counter_result)
     s.write_to_fifo(number_of_runs_R, control_free_precession_R, count_measured_PMT_R, 5, 'Store data')
     s.set_output_port(hd.external_control_port, [(EOM_14_7GHz, 1), (hd.EOM_7G_2_out, 1), (AOM_on_off, 1)], 'Resume Cooling')

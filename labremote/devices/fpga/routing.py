@@ -45,6 +45,8 @@ def routes(experiment,c,mode=None,*,all_fields=False):
             add(('roles',role),role,'counter' if counter else 'slow output' if role=='MW' else 'fast output',
                 '시작·종료 OFF' if experiment=='initialization' and role=='MW' else '측정' if counter else '측정·종료 복구')
         if all_fields and experiment=='fluorescence':add(('roles','AOM'),'AOM','output','미사용')
+        if experiment in ('rabi','ramsey','spam') and (all_fields or get(c,('roles','AUX')) is not None):
+            add(('roles','AUX'),'AUX','output','MW·검출 OFF / 냉각 ON',True)
     elif experiment=='decay':
         selected=['PMT1','SYNC','AOM','TRIG']
         if all_fields or c.get('mode','').endswith('dual'):selected.insert(1,'PMT2')
@@ -65,6 +67,8 @@ def routes(experiment,c,mode=None,*,all_fields=False):
             feature=('stopwatch' if role in ('PMTA','PMTC','SYNC') else 'counter') if ROLE_KINDS[role]=='input' else ROLE_KINDS[role]
             use='시작·종료 OFF' if role.startswith('MW_') and c.get('basis')=='zz' else '측정·종료 복구' if 'output' in feature else '측정'
             add(('fpga_mapping',role),role,feature,use)
+        if all_fields or get(c,('fpga_mapping','AUX')) is not None:
+            add(('fpga_mapping','AUX'),'AUX','output','π/2 분석·검출 OFF / 냉각 ON',True)
     elif experiment=='ion_check':
         for key,role in [('pmt_1','PMT1'),('pmt_2','PMT2'),('laser_a','Laser A'),('laser_b','Laser B'),('laser_c','Laser C')]:
             if key=='pmt_2' and not all_fields and not get(c,('mapping',key)):continue
@@ -103,7 +107,7 @@ def normalize(c,experiment,mode=None,profile=None):
     profile=profile or (CURRENT.get()[0] if CURRENT.get() else None)
     for r in routes(experiment,c,mode,all_fields=True):
         token=get(c,r.path)
-        if r.path[0]=='fpga_mapping' and r.role not in c.get('fpga_mapping',{}):
+        if r.path[0]=='fpga_mapping' and not r.optional and r.role not in c.get('fpga_mapping',{}):
             token=r.role
         try:token=direct(token,experiment,profile)
         except ValueError:

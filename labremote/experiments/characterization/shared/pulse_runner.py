@@ -43,6 +43,9 @@ class PulseRunner(WorkflowTask):
         source_paths={'detector_comparison.py':source_root.parent/'detector_comparison.py','pulse_experiment.py':Path(model.__file__),kind+'_sequence.py':source_root/kind/'sequence.py',
                       'spin_echo_analysis.py':source_root/'spin_echo/analysis.py','ramsey_sequence.py':source_root/'ramsey/sequence.py',
                       'ramsey_fit.py':source_root/'ramsey/analysis.py','initialization_analysis.py':source_root/'initialization/analysis.py'}
+        if kind in ('ramsey','spam'):
+            from labremote.devices.fpga import auxiliary
+            names.append('auxiliary.py');source_paths['auxiliary.py']=Path(auxiliary.__file__)
         config.save(folder/'configuration.json',dict(**self.settings,run_id=self.handle.request_id,fpga=self.worker.name,hardware_definition=hd.__name__,clock_ns=10,source_sha256={n:hashlib.sha256(source_paths[n].read_bytes()).hexdigest() for n in names}))
         from labremote.experiments.characterization.shared.live_pulse import LiveSummary
         if kind=='spam':

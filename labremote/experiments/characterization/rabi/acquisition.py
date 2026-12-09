@@ -5,6 +5,7 @@ from labremote.experiments.characterization.rabi.model import hardware, detector
 from labremote.experiments.characterization.rabi.sequence import setup_rabi_program
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram
 from labremote.runtime.errors import OperationCancelled
+from labremote.devices.fpga.auxiliary import set_level
 
 def cleanup(controller,roles):
     d=controller.device
@@ -14,6 +15,7 @@ def cleanup(controller,roles):
     s.set_output_port(h.counter_control_port,[(bit,0) for bit in enables])
     s.set_output_port(h.MW_port,[(h.MW_out,0)])
     s.set_output_port(h.external_control_port,[(h.EOM_2G_out,0),(h.EOM_7G_1_out,1),(h.EOM_7G_2_out,1),(h.AOM_out,1)])
+    set_level(s, roles.get('AUX'), 1)
     s.stop();d.auto_mode();controller._run(s,0,threading.Event())
 
 def acquire(controller,c,index,cancelled,on_rows):

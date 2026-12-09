@@ -1,5 +1,28 @@
 # RE / Ion Check / SPAM Queue workflows
 
+## 선택적 AUX 제어
+
+Rabi, Ramsey, SPAM, SPAM 2D Scan 및 두 RE 실험은 설정의 **AUX 사용**을
+체크하고 출력 핀을 선택하면 시퀀서 안에서 AUX를 제어합니다. Queue의
+RE·SPAM 항목은 편집 창 **실험 조건 → AUX 제어**에서 같은 설정을 지정합니다.
+기존 설정에 AUX가 없거나 사용을 해제하면 AUX 출력 명령을 생성하지 않습니다.
+
+- 냉각·초기화 및 시퀀서 시작: ON(1).
+- Rabi·SPAM: MW 펄스부터 이어지는 형광 검출 종료까지 OFF(0).
+  MW를 생략하는 조건도 형광 검출 동안 OFF입니다.
+- Ramsey: 첫 π/2부터 자유진화·두 번째 π/2와 이어지는 검출까지 OFF.
+- RE: EA/EC π/2 분석 블록 동안 OFF, 블록 종료 후 ON.
+  형광 검출 때 다시 OFF, 검출 종료 후 ON. ZZ에서는 MW 분석을 생략합니다.
+  Flip mirror 없는 RE는 EA·EC의 형광 검출마다 각각 OFF/ON을 적용합니다.
+- 정상 종료·Stop·오류의 기존 냉각 복구에도 AUX ON을 포함합니다.
+
+AUX 전용 안정화 대기는 추가하지 않으며, MW 펄스와 PMT 계수 구간 내부에는
+AUX 명령을 삽입하지 않습니다. 다른 사용 중인 출력과 동일한 물리 핀은
+선택할 수 없습니다. Queue 설정은 항목에 저장된 사본을 사용합니다.
+소프트웨어 검증은 실제 출력 파형이나 연결 장치의 응답을 측정한 결과가 아닙니다.
+
+## Queue 구성
+
 Queue에서 아래 파일을 순서대로 추가하고 **다섯 항목 전체를 하나의 Repeat group**으로 묶습니다.
 
 1. `labremote/workflow/re_setup.py`

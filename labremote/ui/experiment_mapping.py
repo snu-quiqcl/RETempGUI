@@ -4,6 +4,7 @@ from PyQt5 import QtCore, QtWidgets as W
 from labremote.devices.fpga import routing
 from labremote.devices.fpga.mapping import PINS, capability
 from .pin_selector import PinSelector
+from labremote.devices.fpga.auxiliary import EXPERIMENTS as AUX_EXPERIMENTS
 
 class MappingEditor(W.QGroupBox):
     """Own one selector per route until this editor is destroyed.
@@ -21,14 +22,18 @@ class MappingEditor(W.QGroupBox):
         root=W.QVBoxLayout(self)
         self.options=W.QHBoxLayout();root.addLayout(self.options)
         self.optional={}
+        self.auxiliary_panel=None
         if experiment in ('rabi','spam'):
             self.detector_count=W.QComboBox()
             self.detector_count.addItem('PMT 1개',1);self.detector_count.addItem('PMT 2개',2)
             self.detector_count.setProperty('persistInput',False)
             self.options.addWidget(W.QLabel('검출기'));self.options.addWidget(self.detector_count)
             self.detector_count.currentIndexChanged.connect(self.detectors_changed)
-        for role,path in ([('PMT2',('mapping','pmt_2'))] if experiment=='ion_check' else
-                          [('AUX1',('roles','AUX1')),('AUX2',('roles','AUX2'))] if experiment=='decay' else []):
+        optional = ([('PMT2',('mapping','pmt_2'))] if experiment=='ion_check' else
+                    [('AUX1',('roles','AUX1')),('AUX2',('roles','AUX2'))] if experiment=='decay' else [])
+        if experiment in AUX_EXPERIMENTS:
+            optional.append(('AUX',('fpga_mapping' if experiment.startswith('entanglement') else 'roles','AUX')))
+        for role,path in optional:
             box=W.QCheckBox(role+' 사용');box.setProperty('persistInput',False)
             self.optional[role]=(box,path);self.options.addWidget(box)
             box.toggled.connect(lambda enabled,role=role:self.option_changed(role,enabled))
@@ -39,6 +44,15 @@ class MappingEditor(W.QGroupBox):
         self.table.verticalHeader().hide()
         for i in range(5):self.table.horizontalHeader().setSectionResizeMode(i,W.QHeaderView.Stretch if i==1 else W.QHeaderView.ResizeToContents)
         root.addWidget(self.table)
+        if 'AUX' in self.optional:
+            self.auxiliary_panel=W.QGroupBox('AUX 제어')
+            self.auxiliary_layout=W.QVBoxLayout(self.auxiliary_panel)
+            checkbox,_=self.optional['AUX']
+            self.options.removeWidget(checkbox);self.auxiliary_layout.addWidget(checkbox)
+            description=W.QLabel('냉각·초기화 ON / MW·형광 검출 OFF / 종료·중단 시 ON\n'
+                                 'Ramsey: 첫 π/2부터 자유진화·두 번째 π/2까지 OFF 유지')
+            description.setWordWrap(True);self.auxiliary_layout.addWidget(description)
+            root.addWidget(self.auxiliary_panel)
         note=W.QLabel('물리 핀은 FPGA 공통 설정에서 관리합니다. 이 표는 역할과 UI 닉네임의 연결만 저장합니다.')
         note.setWordWrap(True);root.addWidget(note)
         if c is not None:self.set_settings(c)
@@ -64,13 +78,25 @@ class MappingEditor(W.QGroupBox):
                 with QtCore.QSignalBlocker(self.detector_count):
                     self.detector_count.setCurrentIndex(self.detector_count.findData(c.get('detector_count',1)))
             for role,(box,path) in self.optional.items():
-                with QtCore.QSignalBlocker(box):box.setChecked((options or {}).get(role,bool(routing.get(c,path))))
+                active=routing.get(c,path) is not None if role=='AUX' else bool(routing.get(c,path))
+                with QtCore.QSignalBlocker(box):box.setChecked((options or {}).get(role,active))
             specs=routing.routes(self.experiment,self._settings,self.mode,all_fields=True)
             selected=routing.routes(self.experiment,self._settings,self.mode)
             for r in specs:
                 if r.role in self.optional and self.optional[r.role][0].isChecked() and r.path not in [x.path for x in selected]:selected.append(r)
             for spec in specs:
                 box=self._selectors.get(spec.path)
+                if spec.role=='AUX':
+                    if box is None:
+                        box=PinSelector(self.worker,self.experiment,input_pin=False,feature='output')
+                        self._selectors[spec.path]=box
+                        self.auxiliary_layout.addWidget(box)
+                        box.routeChanged.connect(lambda path=spec.path:self._route_changed(path))
+                    with QtCore.QSignalBlocker(box):
+                        box.worker=self.worker;box.refresh()
+                        box.setCurrentText(routing.get(self._settings,spec.path))
+                    box.setEnabled(self.optional['AUX'][0].isChecked())
+                    continue
                 if box is None:
                     row=self.table.rowCount();self.table.insertRow(row)
                     box=PinSelector(self.worker,self.experiment,input_pin='output' not in spec.feature,
@@ -100,6 +126,9 @@ class MappingEditor(W.QGroupBox):
         finally:self._loading=False
 
     def _route_changed(self,path):
+        if path not in self._rows:
+            if not self._loading and path in self.choices:self.changed.emit()
+            return
         row=self._rows[path];pin=self._selectors[path].currentData()
         self.table.item(row,2).setText(pin if pin in PINS else '미지정')
         self.table.item(row,3).setText(capability(pin) if pin in PINS else '')
@@ -117,6 +146,7 @@ class MappingEditor(W.QGroupBox):
             if result['detector_count']==1:routing.put(result,('roles','PMT2'),None)
         for role,(box,path) in self.optional.items():
             if not box.isChecked():routing.put(result,path,None)
+            elif role=='AUX' and not routing.get(result,path):routing.put(result,path,'')
         return result
 
     def validate(self,c):

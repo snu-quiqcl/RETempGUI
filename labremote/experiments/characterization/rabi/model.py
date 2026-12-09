@@ -67,7 +67,7 @@ def load(chamber,path=None):
     return value
 
 def validate_roles(roles,detector_count=1):
-    if not isinstance(roles,dict) or set(roles)-{'PMT2'}!=set(ROLE_CHOICES) or any(roles[r] not in choices for r,choices in ROLE_CHOICES.items()):
+    if not isinstance(roles,dict) or set(roles)-{'PMT2','AUX'}!=set(ROLE_CHOICES) or any(roles[r] not in choices for r,choices in ROLE_CHOICES.items()):
         raise ValueError('Select a counter input, slow MW output, and fast AOM/EOM outputs')
     from labremote.devices.fpga.mapping import EDITING
     if detector_count==2:
@@ -76,6 +76,9 @@ def validate_roles(roles,detector_count=1):
             raise ValueError('PMT 1 and PMT 2 must use distinct physical counter inputs')
     if not EDITING.get() and len({OUTPUTS[roles[r]][1:] for r in ROLE_CHOICES if r!='PMT'})!=5:
         raise ValueError('Pulse output roles must use distinct physical pins')
+    if not EDITING.get():
+        from labremote.devices.fpga.auxiliary import validate
+        validate(roles.get('AUX'), {OUTPUTS[roles[r]][1:] for r in ROLE_CHOICES if r!='PMT'})
 
 
 def hardware(roles):

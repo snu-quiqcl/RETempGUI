@@ -243,6 +243,8 @@ class WorkflowJobDialog(QtWidgets.QDialog):
         from .queue_fpga import QueueFPGASettings
         self.pin_settings=QueueFPGASettings(job,self.fpga_target,bindings_provider,kind)
         self.mapping_index=self.tabs.addTab(self.pin_settings,'FPGA · 핀 설정')
+        if self.editor is not None and kind!='setup':
+            self.pin_settings.attach_auxiliary_conditions(self.editor.layout())
         if kind=='phase_hold':
             self.pin_settings.target_row.removeWidget(self.fpga_target)
             self.editor.target_form.insertRow(0,'실행 FPGA',self.fpga_target);self.editor.target=self.fpga_target
@@ -359,11 +361,13 @@ class WorkflowJobDialog(QtWidgets.QDialog):
                 self.base['fpga']=self.fpga_target.currentData() or ''
             self.sync_setup_target(self.base)
             self.pin_settings.set_parameters(self.base,replace_mapping=self.previous_tab==self.json_index)
+            # Conditions now contain the AUX controls owned by the pin editor.
+            # Carry their latest values into JSON before allowing a round trip.
+            self.base=deepcopy(self.pin_settings.parameters)
+            self.json.setPlainText(json.dumps(self.base,ensure_ascii=False,indent=2))
             if self.kind=='spam':
                 # Keep the single settings form synchronized with the pin editor.
-                self.base=deepcopy(self.pin_settings.parameters)
                 self.editor.populate(self.base)
-                self.json.setPlainText(json.dumps(self.base,ensure_ascii=False,indent=2))
             self.previous_tab=index;self.error.clear()
         except Exception as exc:
             with QtCore.QSignalBlocker(self.tabs):self.tabs.setCurrentIndex(self.previous_tab)

@@ -63,6 +63,8 @@ def validate(kind,value):
     if kind=='spin_echo':
         value=deepcopy(value);value['precession_time']+=value['precession_time']%2
     roles=value['roles']
+    if kind not in ('ramsey','spam') and roles.get('AUX') is not None:
+        raise ValueError('AUX control is not supported for '+kind)
     rabi.validate_roles(roles,detector_count=value.get('detector_count',1) if kind=='spam' else 1)
     shots=value['N_average']*(value['N_init_control'] if kind=='initialization' else value['max_precession_count'] if kind in ('ramsey','spin_echo') else 2*value['N_repeat'])
     if shots>2000000:raise ValueError('Maximum 2,000,000 attempts')

@@ -15,7 +15,7 @@ class QueueFPGASettings(W.QWidget):
     def __init__(self,job,target,bindings_provider,kind=None):
         super().__init__();self.job=deepcopy(job);self.target=target;self.provider=bindings_provider;self.kind=kind
         self.parameters=deepcopy(job['parameters']);self.documents={k:Profile(v).document() for k,v in job.get('fpga_profiles',{}).items()}
-        self.editors=[];self._loading=False
+        self.editors=[];self._loading=False;self.auxiliary_conditions=None
         root=W.QVBoxLayout(self);self.target_row=W.QHBoxLayout();root.addLayout(self.target_row)
         self.target_row.addWidget(target);self.status=W.QLabel();self.target_row.addWidget(self.status)
         self.reset=W.QPushButton('현재 FPGA 설정 다시 읽기');self.target_row.addWidget(self.reset)
@@ -31,6 +31,14 @@ class QueueFPGASettings(W.QWidget):
         if self.provider is None:return None
         return next((b.worker for f,b in self.provider().values() if f=='fpga' and b.worker.name==self.target.currentData()
                      and b.worker.ps is not None and not b.worker.connection_error and not b.worker._closing),None)
+
+    def attach_auxiliary_conditions(self, layout):
+        """Move the same controls into conditions; never create a second mapping."""
+        self.auxiliary_conditions=W.QWidget()
+        self.auxiliary_conditions.setLayout(W.QVBoxLayout())
+        self.auxiliary_conditions.layout().setContentsMargins(0,0,0,0)
+        layout.addWidget(self.auxiliary_conditions)
+        self.capture();self.rebuild()
 
     def select_device(self,*_):
         self.capture()
@@ -89,6 +97,12 @@ class QueueFPGASettings(W.QWidget):
         if self._loading:return
         self._loading=True
         try:
+            if self.auxiliary_conditions is not None:
+                layout=self.auxiliary_conditions.layout()
+                while layout.count():
+                    item=layout.takeAt(0)
+                    if item.widget():item.widget().hide();item.widget().deleteLater()
+                self.auxiliary_conditions.hide()
             while self.layout_rows.count():
                 item=self.layout_rows.takeAt(0)
                 if item.widget():item.widget().hide();item.widget().deleteLater()
@@ -100,6 +114,10 @@ class QueueFPGASettings(W.QWidget):
                 editor=MappingEditor(worker,exp,c,mode=mode);self.layout_rows.addWidget(editor)
                 self.editors.append((prefix,editor))
                 editor.changed.connect(self.changed)
+                if self.auxiliary_conditions is not None and editor.auxiliary_panel is not None:
+                    editor.layout().removeWidget(editor.auxiliary_panel)
+                    self.auxiliary_conditions.layout().addWidget(editor.auxiliary_panel)
+                    self.auxiliary_conditions.show()
             if not self.editors:
                 self.layout_rows.addWidget(W.QLabel('이 Workflow가 선언한 실험 매핑이 없습니다. 전체 FPGA 역할을 대신 표시하지 않습니다.'))
             self.layout_rows.addStretch()

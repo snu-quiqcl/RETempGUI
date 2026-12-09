@@ -6,6 +6,7 @@ from labremote.runtime.errors import OperationCancelled
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram
 from labremote.experiments.entanglement.config import CLEANUP_LEVELS, OUTPUTS, hd, nominal_trials
 from labremote.experiments.entanglement.sequence import build_program
+from labremote.devices.fpga.auxiliary import set_level
 
 
 class CleanupError(ConnectionError):
@@ -35,6 +36,7 @@ def _cleanup(controller, c, levels=None):
          if hasattr(hd,name+'_counter_enable')])
     for port, values in sorted(ports.items()):
         s.set_output_port(port, values)
+    set_level(s, c.get('fpga_mapping', {}).get('AUX'), 1)
     s.stop()
     controller.device.auto_mode()
     controller._run(s, 0, threading.Event())

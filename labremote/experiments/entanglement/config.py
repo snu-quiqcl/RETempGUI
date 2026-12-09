@@ -7,6 +7,7 @@ from pathlib import Path
 from labremote.experiments.characterization.shared.config import read, save
 from labremote.configuration.paths import CONFIG_ROOT
 from labremote.devices.fpga.controller import hd, OUTPUTS
+from labremote.devices.fpga.auxiliary import resolve as resolve_aux, validate as validate_aux
 
 ROOT = CONFIG_ROOT / 'operations/entanglement'
 FIELDS = [
@@ -44,8 +45,12 @@ def nominal_trials(c):
     return c['groups_per_loop'] * c['inner_trials'] * c['fpga_loops']
 
 def resolved_outputs(c=None):
-    return {name: dict(pin=OUTPUTS[name][0], port=OUTPUTS[name][1], bit=OUTPUTS[name][2])
-            for name in CLEANUP_LEVELS}
+    result = {name: dict(pin=OUTPUTS[name][0], port=OUTPUTS[name][1], bit=OUTPUTS[name][2])
+              for name in CLEANUP_LEVELS}
+    aux = resolve_aux((c or {}).get('fpga_mapping', {}).get('AUX'))
+    if aux is not None:
+        result['AUX'] = dict(zip(('pin', 'port', 'bit'), aux))
+    return result
 
 from labremote.devices.fpga.routing import scoped
 @scoped('entanglement')
@@ -76,6 +81,7 @@ def validate(c):
         pairs = [(v['port'],v['bit']) for v in resolved_outputs().values()]
         if len(set(pairs)) != len(pairs):
             raise ValueError('Entanglement output roles must use distinct vendor pins')
+        validate_aux(c.get('fpga_mapping', {}).get('AUX'), set(pairs))
     if c['basis'] == 'mw_detuned':
         if c['detuning_hz'] == 0:
             raise ValueError('Nonzero detuning is required for MW phase-delay mode')

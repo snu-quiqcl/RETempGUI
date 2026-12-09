@@ -8,6 +8,7 @@ six state words, then overflow/version metadata. No per-event arrival records.
 import math
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram, reg
 from labremote.devices.fpga.mapping import hd
+from labremote.devices.fpga.auxiliary import set_level
 
 
 def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.29,
@@ -16,7 +17,8 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
                    mirror_wait_repeats=1200, detection_us=100.0,
                    cooling_us=5.0, initialization_us=1.0,
                    decay_lower_a=86, decay_lower_c=86,
-                   coincidence_half_window_bins=10, aom_off_us=.30, stopwatch_wait_us=.21):
+                   coincidence_half_window_bins=10, aom_off_us=.30, stopwatch_wait_us=.21,
+                   aux=None):
     if basis not in ('zz', 'mw_detuned'):
         raise ValueError('basis must be zz or mw_detuned')
     for value in (groups_per_loop, fpga_loops, inner_trials, mirror_wait_repeats):
@@ -159,6 +161,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
     # First FPGA instruction for every basis: clear MW before memory initialization.
     s.set_output_port(hd.external_slow_port,
                       [(hd.MW_A_out, 0), (hd.MW_C_out, 0)], 'Force MW OFF at entry')
+    set_level(s, aux, 1)
     s.load_immediate(reg[26], 0)  # Histogram saturation flag.
 
     def increment_histogram(address, label):
@@ -315,7 +318,10 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
                       [(hd.MW_A_out, 0), (hd.MW_C_out, 0)], 'Force MW OFF before analysis')
     s.wait_n_clocks(waiting_time_for_AOM_off, 'Wait for AOM extinction')
     if basis == 'mw_detuned':
+        # Keep AUX OFF for the whole EA/EC analysis block, including their gap.
+        set_level(s, aux, 0)
         emit_mw_events(s, hd.external_slow_port, MW_EVENTS)
+        set_level(s, aux, 1)
 
     # Analyze BEFORE the mechanical wait; ZZ skips MW entirely.
     s.set_output_port(hd.external_slow_port,
@@ -326,6 +332,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
     # Both bases read fluorescence with MW gates explicitly OFF.
     s.detect = s.set_output_port(hd.external_slow_port,
                                  [(hd.MW_A_out, 0), (hd.MW_C_out, 0)])
+    set_level(s, aux, 0)
     s.set_output_port(hd.external_control_port, [(hd.AOMA_out, 1), (hd.AOMC_out, 1)])
     s.trigger_out([hd.PMTFA_counter_reset, hd.PMTFC_counter_reset])
     s.nop()
@@ -334,6 +341,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
     s.wait_n_clocks(TIME_DETECT, 'Fluorescence integration (nominal 100 us)')
     s.set_output_port(hd.counter_control_port,
                       [(hd.PMTFA_counter_enable, 0), (hd.PMTFC_counter_enable, 0)])
+    set_level(s, aux, 1)
     s.read_counter(PMTFA_counter_R, hd.PMTFA_counter_result)
     s.read_counter(PMTFC_counter_R, hd.PMTFC_counter_result)
     s.store_word_to_memory(state_add_R, PMTFA_counter_R)
@@ -408,5 +416,6 @@ def build_program(settings):
             'initialization_us', 'decay_lower_a', 'decay_lower_c',
             'coincidence_half_window_bins', 'aom_off_us', 'stopwatch_wait_us')
     return build_sequence(**{k:c[k] for k in keys},
+        aux=c.get('fpga_mapping', {}).get('AUX'),
         half_pi_ea_us=c['pi_ea_us']/2, half_pi_ec_us=c['pi_ec_us']/2,
         mirror_wait_repeats=round(c['mirror_wait_ms']*2))

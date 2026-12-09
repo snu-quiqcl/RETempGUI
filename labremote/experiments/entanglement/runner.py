@@ -47,6 +47,8 @@ class EntanglementRunner(WorkflowTask):
         if not queue_archive_active():source.mkdir()
         files={p.name:p for p in (Path(__file__).with_name(name) for name in ["__init__.py","acquisition.py","config.py","plotting.py","runner.py","sequence.py","storage.py"])}
         files['entanglement_tab.py']=Path(__file__).with_name('tab.py')
+        from labremote.devices.fpga import auxiliary
+        files['auxiliary.py']=Path(auxiliary.__file__)
         if self.experiment!='entanglement':
             files.update({'no_mirror_'+p.name:p for p in Path(config.__file__).parent.glob('*.py')})
         # Queue archives its own workflow.py; standalone must not require that wrapper.
@@ -64,6 +66,8 @@ class EntanglementRunner(WorkflowTask):
             arrival_histogram_scope='All stopwatch arrivals in [0,120) bins, including before cutoff; FIFO protocol 2. No individual photon-pair records.',
             normalization='Decay counts integrate each channel from its own cutoff through bin 119, divided by actual attempted trials. No SYNC validation. Herald probability = successes / all completed-batch attempts, including exhausted batches. Aborted/failed batches excluded. Bright iff counts > configured per-ion threshold. Geometric distribution uses attempt counts and logarithmic bins, not PC wall time.',
             timing_note='Timezone-aware PC timestamps; durations use a monotonic clock. Communication timings measure host API calls including software/driver overhead (upload includes encoding); not pure wire latency or FPGA photon event timestamps.')
+        if c.get('fpga_mapping',{}).get('AUX') is not None:
+            metadata['cleanup_outputs']=dict(config.CLEANUP_LEVELS,AUX=1)
         if self.experiment=='entanglement_no_mirror':
             metadata.update(readout_order=['ea','ec'],readout_rule='PMT1 + PMT2 > per-ion threshold',ccd_control='untouched',fifo_protocol=3)
             metadata['arrival_histogram_scope']=metadata['arrival_histogram_scope'].replace('protocol 2','protocol 3')

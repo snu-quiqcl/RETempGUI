@@ -1,5 +1,6 @@
 """Adapted original SPAM builder; no host/device connection code."""
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram, reg
+from labremote.devices.fpga.auxiliary import set_level
 
 def build_program(qubit_control_index, config, hd):
     T_cool = config['T_cool']
@@ -35,6 +36,7 @@ def build_program(qubit_control_index, config, hd):
     transfer_pointer_R = reg[10]
     s = SequencerProgram()
     s.set_output_port(hd.MW_port, [(MW_12G, 0)])
+    set_level(s, config['roles'].get('AUX'), 1)
     s.set_output_port(hd.external_control_port, [(EOM_14G_1, 1), (EOM_14G_2, 1), (AOM, 1)], 'laser setup')
     s.load_immediate(temp_R, 0)
     s.load_immediate(memory_pointer_R, 0)
@@ -57,6 +59,8 @@ def build_program(qubit_control_index, config, hd):
     s.set_output_port(hd.external_control_port, [(AOM, 0)], 'End Initialization')
     s.wait_n_clocks(WAIT_AOM, 'Wait for the AOM completely off')
     s.set_output_port(hd.external_control_port, [(EOM_2G, 0)], 'End Initialization')
+    # No AUX edge inside the MW pulse or PMT integration, for either condition.
+    set_level(s, config['roles'].get('AUX'), 0)
     s.branch_if_equal('final_detection', microwave_condition_R, 0, 'MW off for condition 0; pi pulse for condition 1')
     s.set_output_port(hd.MW_port, [(MW_12G, 1)], 'Start pi pulse')
     s.repeat_microwave = s.wait_n_clocks(T_mw_time - 7, '1US=')
@@ -66,6 +70,7 @@ def build_program(qubit_control_index, config, hd):
     s.set_output_port(hd.external_control_port, [(EOM_14G_1, 0), (EOM_14G_2, 0), (AOM, 1)], 'Start Detection')
     s.wait_n_clocks(T_det, 'Detecting')
     s.set_output_port(hd.counter_control_port, [(bit, 0) for bit in enables], 'Stop counters')
+    set_level(s, config['roles'].get('AUX'), 1)
     s.read_counter(count_measured_PMT_R, hd.PMT_counter_result)
     if dual:s.read_counter(count_measured_PMT2_R,hd.PMT2_counter_result)
     s.set_output_port(hd.external_control_port, [(EOM_14G_1, 1), (EOM_14G_2, 1), (AOM, 1)], 'Start Detection')
