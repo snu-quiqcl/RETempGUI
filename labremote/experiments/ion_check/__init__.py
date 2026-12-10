@@ -1,1 +1,1 @@
-"""Standalone and Queue ion checks; DAC recovery is not connected."""
+"""Standalone and Queue ion checks with optional, snapshotted DAC swap sequences."""

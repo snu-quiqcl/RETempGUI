@@ -36,7 +36,7 @@ def run(controller,c,mode,sequence_path,cancelled,on_sample,on_cleanup):
         if cancelled.is_set():raise OperationCancelled('Ion Check cancelled')
     check();controller._idle()
     try:
-        for attempt in range(1,(1 if mode=='once' else c['max_attempts'])+1):
+        for attempt in range(1,(1 if mode=='once' else c['max_rechecks']+1)+1):
             check();controller.device.auto_mode()
             result=controller.run_sequence_file(dict(path=str(sequence_path),
                 parameters=dict(exposure_us=c['exposure_us'],settle_us=c['settle_us'],mapping=c.get('mapping',defaults()['mapping'])),
@@ -44,10 +44,10 @@ def run(controller,c,mode,sequence_path,cancelled,on_sample,on_cleanup):
             check();counts=decode(result);decision,bright=classify(counts,c)
             sample=dict(attempt=attempt,measured_at=datetime.now().astimezone().isoformat(timespec='milliseconds'),
                         counts=dict(zip('abc',counts)),bright=bright,decision=decision,
-                        dac='not_implemented',rows=result['rows'],sequence_sha256=result.get('sha256'))
+                        dac=[],rows=result['rows'],sequence_sha256=result.get('sha256'))
             on_sample(sample)
             if mode=='once' or decision=='normal':return decision
-            if attempt<c['max_attempts']:
+            if attempt<c['max_rechecks']+1:
                 deadline=time.monotonic()+c['retry_delay_s']
                 while time.monotonic()<deadline:
                     check();time.sleep(min(.02,max(0,deadline-time.monotonic())))

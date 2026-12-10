@@ -80,7 +80,7 @@ class EntanglementParameters(QtWidgets.QWidget):
 class IonCheckParameters(QtWidgets.QWidget):
     """Queue settings using the same channel choices and validation as IonCheckTab."""
     @editing_settings()
-    def __init__(self):
+    def __init__(self,bindings_provider=None):
         super().__init__()
         from labremote.experiments.ion_check import config as ion
         self.fields={};self.mapping_fields={}
@@ -91,12 +91,14 @@ class IonCheckParameters(QtWidgets.QWidget):
         scroll=QtWidgets.QScrollArea();scroll.setWidgetResizable(True);layout.addWidget(scroll)
         body=QtWidgets.QWidget();scroll.setWidget(body);form=QtWidgets.QFormLayout(body)
         self.fpga=QtWidgets.QLineEdit('fpga_local',self);self.fpga.hide()
-        for key,label,lo,hi in [('exposure_us','노출 시간 (µs)',1,10000),('settle_us','안정화 대기 (µs)',1,10000),('threshold_a','Laser A threshold',0,65535),('threshold_b','Laser B threshold',0,65535),('threshold_c','Laser C threshold',0,65535),('max_attempts','최대 측정 횟수 N (최초 포함)',1,10000),('retry_delay_s','재측정 간격 (s)',0,3600),('timeout_s','측정 timeout (s)',.1,600)]:
+        for key,label,lo,hi in [('exposure_us','노출 시간 (µs)',1,10000),('settle_us','안정화 대기 (µs)',1,10000),('threshold_a','Laser A threshold',0,65535),('threshold_b','Laser B threshold',0,65535),('threshold_c','Laser C threshold',0,65535),('max_rechecks','최대 재확인 횟수 N (최초 제외)',0,10000),('retry_delay_s','재측정 간격 (s)',0,3600),('timeout_s','측정 timeout (s)',.1,600)]:
             box=QtWidgets.QDoubleSpinBox() if key.endswith('_s') else QtWidgets.QSpinBox();box.setRange(lo,hi);box.setKeyboardTracking(False)
             if key.endswith('_s'):box.setDecimals(2);box.setSingleStep(.1)
             if key.startswith('threshold'):box.setSpecialValueText('미설정')
             self.fields[key]=box;form.addRow(label,box)
-        note=QtWidgets.QLabel('두 PMT 선택 시 count를 합산합니다. 밝음: count ≥ threshold.\n정상 확인 시 즉시 종료합니다. DAC swap 없이 재측정만 수행합니다.\n종료 상태: 선택한 A/C 및 7GA/7GC ON, B OFF.');note.setWordWrap(True);form.addRow(note)
+        note=QtWidgets.QLabel('최초 측정 → 최대 N회 (필요한 swap → 재측정). 정상 확인 시 즉시 종료합니다.\n이전 설정은 총 측정 횟수를 유지하도록 N을 변환합니다.\n시작·종료·정리: 선택한 A/B/C 및 7GA/7GC ON, 2G·MW OFF.');note.setWordWrap(True);form.addRow(note)
+        from labremote.experiments.ion_check.swap_settings import SwapSettings
+        self.swap_settings=SwapSettings(bindings_provider,self);form.addRow(self.swap_settings)
         self.populate({'settings':ion.defaults()})
 
     @editing_settings()
@@ -107,12 +109,13 @@ class IonCheckParameters(QtWidgets.QWidget):
         self.fpga.setText(name)
         for key,box in self.fields.items():box.setValue(c[key] if c[key] is not None else 0)
         self.route_values=deepcopy(c['mapping']);self.fixed_routes=deepcopy(c.get('fpga_mapping',{}))
+        self.swap_settings.populate(c['swap'])
 
     @editing_settings()
     def parameters(self,base,validate=True):
         from labremote.experiments.ion_check import config as ion
         value=deepcopy(base);value['fpga']=self.fpga.text().strip()
-        c=dict(schema_version=2,mapping=deepcopy(self.route_values),**{k:b.value() for k,b in self.fields.items()})
+        c=dict(schema_version=3,swap=self.swap_settings.value(require_sequences=validate),mapping=deepcopy(self.route_values),**{k:b.value() for k,b in self.fields.items()})
         if self.fixed_routes:c['fpga_mapping']=deepcopy(self.fixed_routes)
         for k in ('threshold_a','threshold_b','threshold_c'):
             if c[k]==0:c[k]=None
@@ -155,6 +158,15 @@ class WorkflowJobDialog(QtWidgets.QDialog):
         self.job=deepcopy(job);self.base=deepcopy(job['parameters']);self.previous_tab=0
         self.bindings_provider=bindings_provider
         migration_note=''
+        if Path(job['filename']).name in ('ion_check_workflow.py','queue_ion_check.py','ion_checks.py','ion_check.py'):
+            from labremote.experiments.ion_check.workflow import parameters as ion_parameters
+            if self.base:self.base=ion_parameters(self.base)
+            if 'run_ion_check' not in job['source']:
+                replacement=freeze_job(Path(__file__).resolve().parents[1]/'workflow/ion_checks.py')
+                self.job.update(filename=replacement['filename'],source=replacement['source'],sha256=replacement['sha256'])
+                job=self.job
+                migration_note='이전 Ion Check 실행 코드를 공통 실행부로 갱신합니다. 적용하면 sequence 사본과 함께 저장하며, 취소하면 원본을 유지합니다.'
+            self.job['parameters']=deepcopy(self.base);job=self.job
         if Path(job['filename']).name in ('re_setup.py','spam_setup.py'):
             from labremote.runtime.setup_workflow import migrate_legacy
             self.base=migrate_legacy(Path(job['filename']).name,self.base)
@@ -166,7 +178,7 @@ class WorkflowJobDialog(QtWidgets.QDialog):
         kind=editor_kind(job['source'])
         # Compatibility for frozen Queue sources created before declarations existed.
         if kind is None:
-            kind={'queue_entanglement.py':'entanglement','re.py':'entanglement','ion_checks.py':'ion','ion_check.py':'ion','spam.py':'spam'}.get(Path(job['filename']).name)
+            kind={'queue_entanglement.py':'entanglement','re.py':'entanglement','ion_checks.py':'ion','ion_check.py':'ion','queue_ion_check.py':'ion','ion_check_workflow.py':'ion','spam.py':'spam'}.get(Path(job['filename']).name)
         if self.base.get('kind')=='PhaseHoldTab':kind='phase_hold'
         if self.base.get('kind')=='IonCheckTab':kind='ion'
         from labremote.runtime.re_workflows import experiment
@@ -223,7 +235,7 @@ class WorkflowJobDialog(QtWidgets.QDialog):
         elif kind=='ion':
             from labremote.experiments.ion_check import config as ion
             self.settings_config=ion;self.settings_filename='ion_check.json'
-            self.editor=IonCheckParameters();self.tabs.addTab(self.editor,'Ion Check 설정 · devices.parameters')
+            self.editor=IonCheckParameters(bindings_provider);self.tabs.addTab(self.editor,'Ion Check 설정 · devices.parameters')
         elif kind=='spam':
             from labremote.experiments.characterization.spam.parameters import SpamParameters
             self.editor=SpamParameters();self.tabs.addTab(self.editor,'SPAM 설정 · devices.parameters')
@@ -417,7 +429,9 @@ class WorkflowJobDialog(QtWidgets.QDialog):
                 elif isinstance(self.editor,(EntanglementParameters,IonCheckParameters)):
                     # pin_settings.value() already checked the selected FPGA snapshot.
                     with editing_settings():
-                        if self.kind=='ion':self.settings_config.validate(parameters['settings'],require_thresholds=True)
+                        if self.kind=='ion':
+                            parameters['settings']=self.settings_config.validate(parameters['settings'],require_thresholds=True)
+                            self.settings_config.validate_swap(parameters['settings']['swap'],require_sequences=True)
                         else:self.settings_config.validate(parameters['settings'])
                     if not isinstance(parameters.get('fpga'),str) or not parameters['fpga'].strip():raise ValueError('FPGA 장비 이름을 입력하세요.')
             job=deepcopy(self.job)

@@ -12,7 +12,8 @@ def run_sequence(worker,payload,handle,folder,result):
     status=worker.synchronize()
     if status.get('shared_control_version',0)<1:
         raise ValueError('Update DAC server driver before running a shared sequence')
-    token=worker.raw_device.acquire_control(worker.configuration_id)
+    owns_lease=worker.control_token is None
+    token=worker.raw_device.acquire_control(worker.configuration_id) if owns_lease else worker.control_token
     worker.control_token=token
     renewed=time.monotonic()
     try:
@@ -32,12 +33,12 @@ def run_sequence(worker,payload,handle,folder,result):
                     worker.raw_device.renew_control(token);renewed=time.monotonic()
                 time.sleep(min(.05,max(0,deadline-time.monotonic())))
     finally:
-        worker.control_token=None
+        if owns_lease:worker.control_token=None
         # Release failure must not mask the original operation error; lease expires.
         import sys
         failed=sys.exc_info()[0] is not None
         try:
-            worker.raw_device.release_control(token)
+            if owns_lease:worker.raw_device.release_control(token)
             worker.refresh()
         except Exception:
             if not failed:raise

@@ -192,7 +192,9 @@ class Devices:
                 raise ValueError('A workflow can use only one FPGA: '+self._fpga_id)
             self._fpga_id=worker.name
             if hasattr(worker,'reserve_fpga'):worker.reserve_fpga(self.group.owner)
-        return FPGAAPI(worker,group=self.group)
+        api=FPGAAPI(worker,group=self.group)
+        api.workers=self._workers
+        return api
 
     def ccd(self, name='ccd_local'):
         from labremote.devices.ccd.worker import CCDAPI
@@ -645,8 +647,9 @@ class FPGAAPI(DeviceAPI):
 
     def stop_g2(self):return self.worker.g2_runner.cancel()
 
-    def run_ion_check(self,*,settings=None,mode='workflow',directory=None):
-        return self.worker.ion_check_runner.start(settings=settings,mode=mode,directory=directory,parent=self.group)
+    def run_ion_check(self,*,settings=None,mode='workflow',directory=None,workers=None):
+        return self.worker.ion_check_runner.start(settings=settings,mode=mode,directory=directory,
+            workers=workers if workers is not None else getattr(self,'workers',None),parent=self.group)
 
     def stop_ion_check(self):return self.worker.ion_check_runner.cancel()
 

@@ -37,11 +37,31 @@ def build_program(settings,route):
     return s
 
 
+def count_histogram(counts):
+    """Pool raw samples without computing an FFT across batch boundaries."""
+    counts=np.asarray(counts,dtype=np.int64);n=len(counts)
+    if not n:
+        return dict(histogram_x=np.array([],dtype=np.int64),histogram=np.array([],dtype=np.int64),
+                    poisson=np.array([],dtype=float),summary=dict(samples=0,mean_count=None,std_count=None))
+    mean=float(counts.mean());x=np.arange(int(counts.max())+1)
+    return dict(histogram_x=x,histogram=np.bincount(counts,minlength=len(x)),poisson=poisson.pmf(x,mean)*n,
+                summary=dict(samples=n,mean_count=mean,std_count=float(counts.std())))
+
+
+def all_counts_histogram(data):
+    """Use the stored cumulative histogram; older archives still contain raw counts."""
+    keys=('histogram_x','histogram','poisson')
+    if not all(key in data for key in keys):return count_histogram(data['counts'])
+    x,hist=data['histogram_x'],data['histogram'];n=int(np.sum(hist))
+    mean=float(np.dot(x,hist)/n) if n else None
+    std=float(np.sqrt(np.dot((x-mean)**2,hist)/n)) if n else None
+    return dict(**{key:data[key] for key in keys},summary=dict(samples=n,mean_count=mean,std_count=std))
+
+
 def analyze(counts,exposure_ms):
     counts=np.asarray(counts,dtype=np.int64);n=len(counts)
     if not n:raise ValueError('No valid samples to analyze')
-    mean=float(counts.mean());x=np.arange(int(counts.max())+1)
-    histogram=np.bincount(counts,minlength=len(x));expected=poisson.pmf(x,mean)*n
+    distribution=count_histogram(counts);mean=distribution['summary']['mean_count']
     dt=exposure_ms/1000;frequency=np.array([]);power=np.array([]);peak=None
     if n>=3:
         window=np.hanning(n);spectrum=np.fft.rfft((counts-mean)*window)
@@ -50,12 +70,38 @@ def analyze(counts,exposure_ms):
         # Odd lengths have no Nyquist bin: their last positive bin also doubles.
         power[1:-1 if n%2==0 else None]*=2
         if np.any(power[1:]>0):peak=float(frequency[np.argmax(power[1:])+1])
-    return dict(time_ms=np.arange(n)*exposure_ms,counts=counts,histogram_x=x,histogram=histogram,poisson=expected,
-                frequency_hz=frequency,power=power,summary=dict(samples=n,mean_count=mean,std_count=float(counts.std()),peak_hz=peak,
-                nominal_sample_interval_ms=exposure_ms,fft_timebase='Nominal exposure spacing; inter-batch host gaps excluded'))
+    distribution.update(time_ms=np.arange(n)*exposure_ms,counts=counts,frequency_hz=frequency,power=power)
+    distribution['summary'].update(peak_hz=peak,nominal_sample_interval_ms=exposure_ms,
+                                   fft_timebase='Nominal exposure spacing; inter-batch host gaps excluded')
+    return distribution
+
+
+def draw_histogram(ax,data,title):
+    summary=data['summary'];n=summary['samples']
+    ax.set(title=title,xlabel='Counts / sample',ylabel='Occurrences')
+    if not n:
+        ax.text(.5,.5,'No valid samples',ha='center',transform=ax.transAxes);return
+    x,hist=data['histogram_x'],data['histogram'];mean=summary['mean_count']
+    # Avoid thousands of zero-height artists for a sparse high-count distribution.
+    if len(x)>1024:ax.stairs(hist,np.r_[x-.5,x[-1]+.5],fill=True,alpha=.8,label='Measured')
+    else:ax.bar(x,hist,width=.9,label='Measured',color='#399bc5')
+    ax.plot(x,data['poisson'],color='#e78350',lw=1.5,label=f'Poisson (lambda={mean:.3g})')
+    ax.axvline(mean,ls='--',lw=1,color='gray',label=f'Mean {mean:.4g}')
+    ax.text(.015,.96,f"N={n:,} · std={summary['std_count']:.4g} · 1 count/bin",va='top',
+            transform=ax.transAxes,fontsize='small')
+    ax.legend(fontsize='small',loc='upper right');ax.grid(alpha=.25)
+
+
+def save_all_histogram(path,data):
+    total=all_counts_histogram(data)
+    np.savetxt(path,np.column_stack((total['histogram_x'],total['histogram'],total['poisson'])),
+               delimiter=',',header='count,occurrences,poisson_expected',comments='',fmt=['%d','%d','%.12g'])
 
 
 def draw(figure,data,selected=-1,histogram=False):
+    if histogram=='all':
+        figure.clear();draw_histogram(figure.subplots(),all_counts_histogram(data),'All acquired counts · Histogram / Poisson')
+        figure.tight_layout();return
     if 'batch_numbers' in data:
         return draw_batches(figure,data,selected,histogram)
     figure.clear();axes=figure.subplots(3,1)
@@ -81,7 +127,10 @@ def draw_batches(figure,data,selected=-1,histogram=False):
             ax.legend();ax.set(xlabel='Counts / sample',ylabel='Occurrences',title='Selected batch · Histogram')
         else:ax.text(.5,.5,'No completed batch',ha='center',transform=ax.transAxes)
         figure.tight_layout();return
-    axes=figure.subplots(2,2);trace,spectrum,trend,mean=axes.flat
+    grid=figure.add_gridspec(3,2,height_ratios=[1,1,1.15])
+    axes=[figure.add_subplot(grid[row,col]) for row in range(2) for col in range(2)]
+    trace,spectrum,trend,mean=axes
+    total=figure.add_subplot(grid[2,:])
     bands=archive_bands(data);numbers=data['batch_numbers']
     colors=['#69dccb','#f3c46b','#d6a2f3','#76baff','#ff8fa3','#8ddce8']
     if current is not None:
@@ -110,5 +159,6 @@ def draw_batches(figure,data,selected=-1,histogram=False):
     mean.set(title='Mean count by batch',xlabel='Batch',ylabel='Counts / sample')
     from matplotlib.ticker import MaxNLocator
     for ax in (trend,mean):ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    for ax in axes.flat:ax.grid(alpha=.25)
+    for ax in axes:ax.grid(alpha=.25)
+    draw_histogram(total,all_counts_histogram(data),'All acquired counts · Histogram / Poisson')
     figure.tight_layout(h_pad=2.5,w_pad=2.4)

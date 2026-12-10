@@ -275,7 +275,8 @@ class QueueRunner:
                 except Exception as exc:
                     error_details=traceback.format_exc()
                     with owner.lock:used_workers=tuple(owner.workers)
-                    dangerous=isinstance(exc,(ConnectionError,TimeoutError)) or any(w.connection_error for w in used_workers) or 'timeout' in str(exc).lower() or 'timed out' in str(exc).lower() or 'cleanup' in str(exc).lower() or 'idle state' in str(exc).lower()
+                    from labremote.experiments.ion_check.workflow import is_ion_job
+                    dangerous=is_ion_job(job) or isinstance(exc,(ConnectionError,TimeoutError)) or any(w.connection_error for w in used_workers) or 'timeout' in str(exc).lower() or 'timed out' in str(exc).lower() or 'cleanup' in str(exc).lower() or 'idle state' in str(exc).lower()
                     result=WorkflowResult(status='cancelled' if isinstance(exc,OperationCancelled) else 'failed',reason=f'{type(exc).__name__}: {exc}',continue_allowed=not dangerous,cleanup_status='unknown' if dangerous else 'not_reported')
                 finally:
                     with self.lock:self.active=None

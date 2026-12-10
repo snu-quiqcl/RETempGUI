@@ -81,12 +81,15 @@ class BatchHistory:
         return data
 
     def snapshot(self, counts):
+        from .model import count_histogram
         values = np.asarray(counts, dtype=np.int64)
-        summary = dict(samples=len(values), mean_count=float(values.mean()) if len(values) else None,
-                       std_count=float(values.std()) if len(values) else None, peak_hz=None,
+        distribution = count_histogram(values)
+        summary = dict(distribution['summary'], peak_hz=None,
                        completed_batches=len(self.records), incomplete_samples=len(values)-self.offsets[-1],
-                       sample_interval_ms=self.sample_interval_ms, analysis_scope='independent completed batches')
+                       sample_interval_ms=self.sample_interval_ms, analysis_scope='independent completed batches',
+                       histogram_scope='all valid acquired samples, including incomplete batches')
         return dict(format_version=np.array(2), counts=values,
+                    histogram_x=distribution['histogram_x'],histogram=distribution['histogram'],poisson=distribution['poisson'],
                     sample_interval_ms=np.array(self.sample_interval_ms), summary=summary,
                     batch_offsets=np.array(self.offsets, dtype=np.int64),
                     batch_numbers=np.array([r['number'] for r in self.records], dtype=np.int64),

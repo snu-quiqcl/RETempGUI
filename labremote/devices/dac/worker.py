@@ -24,6 +24,7 @@ class DACWorker(DeviceWorker):
         self.config=None
         self.configuration_id=None
         self.control_token=None
+        self._ion_check_owner=None
 
     def make_monitor(self):return ParameterMonitor(self,())
 
@@ -96,8 +97,25 @@ class DACWorker(DeviceWorker):
         super().disconnect_device()
 
     def enqueue(self,handle):
-        from labremote.runtime.characterization_guard import enqueue
-        return enqueue(self,handle,self._enqueue_unreserved)
+        from labremote.runtime.workflow_runner import _TASK_LOCK
+        with _TASK_LOCK:
+            owner=self._ion_check_owner
+            if owner is not None and getattr(handle.group,'owner',None) is not owner and not getattr(handle,'automatic_monitor',False):
+                handle.finish(RuntimeError('DAC is reserved by Ion Check'));return handle
+            return self._enqueue_unreserved(handle)
+
+    def reserve_ion_check(self,owner):
+        from labremote.runtime.workflow_runner import _TASK_LOCK
+        with _TASK_LOCK:
+            if self._ion_check_owner not in (None,owner) or self.has_foreground_requests() or any(
+                    t.running() and getattr(t.group,'owner',None) is not owner for t in self._background_tasks):
+                raise RuntimeError(self.name+': DAC busy; Ion Check was not started')
+            self._ion_check_owner=owner
+
+    def release_ion_check(self,owner):
+        from labremote.runtime.workflow_runner import _TASK_LOCK
+        with _TASK_LOCK:
+            if self._ion_check_owner is owner:self._ion_check_owner=None
 
     def _enqueue_unreserved(self,handle):
         if handle.action.startswith('DAC_') and self.has_foreground_requests():

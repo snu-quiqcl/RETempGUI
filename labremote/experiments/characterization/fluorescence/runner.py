@@ -30,7 +30,7 @@ class FluorescenceRunner(WorkflowTask):
             return self.launch(self._execute,(self.worker,),request,parent)
 
     def _execute(self):
-        from labremote.experiments.characterization.fluorescence.model import draw
+        from labremote.experiments.characterization.fluorescence.model import draw,save_all_histogram
         from .bands import BatchHistory, csv_header, csv_row, selected_batch
         from .timing import interval_ms, describe, fixed_clocks
         from labremote.experiments.characterization.fluorescence.acquisition import acquire
@@ -46,7 +46,8 @@ class FluorescenceRunner(WorkflowTask):
         history=BatchHistory(dt_ms,config.get('frequency_bands',[]))
         metadata={**self.settings,'run_id':self.handle.request_id,'fpga':self.worker.name,
                   'analysis_timebase':timing['timebase'],'timing':timing,
-                  'analysis_scope':'Independent completed batches; partial batches retained as raw data only',
+                  'analysis_scope':'Independent completed batches for PSD; incomplete batches excluded from PSD',
+                  'histogram_scope':'All valid acquired samples, including incomplete batches; one chamber/run only',
                   'band_integration':'Linear PSD, trapezoidal quadrature with interpolated band boundaries',
                   'source_sha256':{name:hashlib.sha256(path.read_bytes()).hexdigest() for name,path in source_paths.items()}}
         save(folder/'configuration.json',metadata)
@@ -88,6 +89,7 @@ class FluorescenceRunner(WorkflowTask):
                 data=history.snapshot(counts);report['summary']=data['summary']
                 np.savez_compressed(folder/'analysis.npz',**{k:v for k,v in data.items() if k!='summary'})
                 np.savetxt(folder/'time_trace.csv',np.column_stack((np.arange(len(counts))*dt_ms*1000,data['counts'])),delimiter=',',header='nominal_time_us_excluding_host_gaps,counts',comments='')
+                save_all_histogram(folder/'histogram_all.csv',data)
                 current=selected_batch(data)
                 if current is not None:
                     np.savetxt(folder/'histogram.csv',np.column_stack((current['histogram_x'],current['histogram'],current['poisson'])),delimiter=',',header='count,occurrences,poisson_expected',comments='')
@@ -95,7 +97,8 @@ class FluorescenceRunner(WorkflowTask):
                 if not queue_archive_active():
                     from matplotlib.figure import Figure
                     from matplotlib.backends.backend_agg import FigureCanvasAgg
-                    figure=Figure(figsize=(12,8));FigureCanvasAgg(figure);draw(figure,data);figure.savefig(folder/'analysis.png',dpi=130)
+                    figure=Figure(figsize=(12,11));FigureCanvasAgg(figure);draw(figure,data);figure.savefig(folder/'analysis.png',dpi=130)
+                    figure.set_size_inches(12,6);draw(figure,data,histogram='all');figure.savefig(folder/'histogram_all.png',dpi=130)
         except Exception as exc:
             error=error or exc;report.update(status='failed',error=str(error),analysis_error=str(exc))
         if self.handle.cancelled() and error is None:

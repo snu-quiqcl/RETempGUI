@@ -9,7 +9,7 @@ import numpy as np
 from PyQt5 import QtCore, QtWidgets
 from labremote.api.devices import device_api
 from labremote.experiments.characterization.shared import config
-from labremote.experiments.characterization.fluorescence.model import draw
+from labremote.experiments.characterization.fluorescence.model import draw,count_histogram,all_counts_histogram
 from .bands import DEFAULT_BANDS, archive_bands, selected_batch, export_csv
 from .widgets import BandEditor
 
@@ -65,7 +65,8 @@ class FluorescenceTab(QtWidgets.QWidget):
         self.batch_selector=QtWidgets.QSpinBox();self.batch_selector.setRange(1,1);self.batch_selector.setEnabled(False)
         batch_row.addWidget(self.batch_selector)
         self.follow_latest=QtWidgets.QCheckBox('Follow latest');self.follow_latest.setChecked(True);batch_row.addWidget(self.follow_latest)
-        self.view_mode=QtWidgets.QComboBox();self.view_mode.addItems(['Band power','Histogram / Poisson']);batch_row.addWidget(self.view_mode)
+        self.view_mode=QtWidgets.QComboBox();self.view_mode.addItems(['Band power + 전체 Histogram','선택 배치 Histogram / Poisson','전체 Histogram / Poisson']);batch_row.addWidget(self.view_mode)
+        self.view_mode.setToolTip('전체 히스토그램은 이 실행에서 수집한 모든 유효 카운트를 합산합니다. 배치 선택과 무관합니다.')
         batch_row.addStretch()
         self.export_button=QtWidgets.QPushButton('Export batch CSV');self.export_button.setEnabled(False);batch_row.addWidget(self.export_button)
         self.export_button.clicked.connect(self.export_batches)
@@ -82,7 +83,7 @@ class FluorescenceTab(QtWidgets.QWidget):
         self.batch_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.batch_table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeToContents)
         self.batch_table.cellClicked.connect(self.table_selected);right.addWidget(self.batch_table)
-        note=QtWidgets.QLabel('배치별 평균 제거 + Hann PSD · 적분값: counts² · 완료된 배치만 비교 · 배치 간 공백은 FFT에 포함하지 않습니다.')
+        note=QtWidgets.QLabel('PSD: 배치별 평균 제거 + Hann · 적분값 counts² · 완료된 배치만 분석 · 배치 간 공백 제외\n전체 히스토그램: 이 실행의 모든 유효 샘플 합산 · 중단된 배치의 수집값도 포함')
         note.setWordWrap(True);right.addWidget(note)
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,scroll)
@@ -191,12 +192,15 @@ class FluorescenceTab(QtWidgets.QWidget):
             self.show_result(state['analysis'],state['result']);self.rendered_id=revision
 
     def show_result(self,data,report):
+        # Old batch archives have raw counts but no cached cumulative distribution.
+        if not all(key in data for key in ('histogram_x','histogram','poisson')):
+            distribution=count_histogram(data['counts'])
+            data=dict(data,**{key:distribution[key] for key in ('histogram_x','histogram','poisson')})
         new_run=self._display_run_id!=report.get('run_id')
         self._display_run_id=report.get('run_id');self.result_data=data;self.result_report=report
         if 'batch_numbers' not in data:
             self.batch_table.setRowCount(0);self.export_button.setEnabled(False);self.batch_selector.setEnabled(False)
-            draw(self.figure,data);self.canvas.draw_idle();s=report['summary']
-            self.summary.setText(f"{report['chamber']} · {report['status']} · Legacy cumulative result · N={s['samples']} · mean={s['mean_count']:.5g}")
+            self.render_selected()
             return
         count=len(data['batch_numbers'])
         with QtCore.QSignalBlocker(self.batch_selector):
@@ -216,16 +220,26 @@ class FluorescenceTab(QtWidgets.QWidget):
 
     def render_selected(self,*args):
         data=self.result_data;report=self.result_report
-        if data is None or 'batch_numbers' not in data:return
+        if data is None:return
+        all_counts=self.view_mode.currentIndex()==2
+        if 'batch_numbers' not in data:
+            draw(self.figure,data,histogram='all' if all_counts else False);self.canvas.draw_idle()
+            s=all_counts_histogram(data)['summary']
+            self.summary.setText(f"{report['chamber']} · {report['status']} · Legacy cumulative result · N={s['samples']} · mean={s['mean_count']:.5g}")
+            return
         index=self.batch_selector.value()-1
-        draw(self.figure,data,index,self.view_mode.currentIndex()==1);self.canvas.draw_idle()
-        current=selected_batch(data,index);summary=report['summary']
+        draw(self.figure,data,index,'all' if all_counts else self.view_mode.currentIndex()==1);self.canvas.draw_idle()
+        current=None if all_counts else selected_batch(data,index);summary=report['summary']
         text=f"{report['chamber']} · {report['status']} · {len(data['batch_numbers'])} completed batches"
+        if all_counts:
+            s=all_counts_histogram(data)['summary']
+            text+=f" · All counts · N={s['samples']:,}"
+            if s['samples']:text+=f" · mean={s['mean_count']:.6g} · std={s['std_count']:.6g} counts/sample"
         if current is not None:
             text+=f" · Batch {data['batch_numbers'][index]} · N={len(current['counts'])} · mean={current['summary']['mean_count']:.6g} counts/sample"
             self.batch_table.selectRow(index)
         partial=summary.get('incomplete_samples',0)
-        if partial:text+=f' · incomplete {partial} samples (raw only)'
+        if partial:text+=f' · incomplete {partial} samples (전체 Histogram 포함 / PSD 제외)'
         self.summary.setText(text)
 
     def follow_changed(self,checked):

@@ -27,7 +27,7 @@ def validate_mapping(value):
 
 def pmt_names(c):return [c.get('mapping',default_mapping())[key] for key in ('pmt_1','pmt_2') if c.get('mapping',default_mapping())[key] is not None]
 
-def output_levels(c,a=1,b=0,d=1):
+def output_levels(c,a=1,b=1,d=1):
     mapping=c.get('mapping',default_mapping())
     levels={mapping['laser_a']:a,mapping['laser_b']:b,mapping['laser_c']:d}
     fixed={'EOM_7GA1':a,'EOM_7GA2':a,'EOM_7GC1':d,'EOM_7GC2':d,
@@ -38,20 +38,60 @@ def output_levels(c,a=1,b=0,d=1):
 
 def defaults():
     from labremote.configuration.default_profiles import read_default
-    return read_default('ion_check')
+    return migrate(read_default('ion_check'))
+
+def swap_defaults():
+    return dict(enabled=False, **{ch:dict(device='dac_'+ch.lower(),sequence=None,
+                source_path='',sequence_options={}) for ch in ('EA','EC')})
+
+def migrate(value):
+    value=deepcopy(value)
+    if isinstance(value,dict) and type(value.get('schema_version')) is int:
+        if value['schema_version']==1:
+            value.update(schema_version=2,mapping=default_mapping())
+        if value['schema_version']==2:
+            attempts=value.pop('max_attempts',None)
+            if type(attempts) is not int or not 1<=attempts<=10000:
+                raise ValueError('max_attempts must be 1..10000')
+            value.update(schema_version=3,max_rechecks=attempts-1,swap=swap_defaults())
+    return value
+
+def validate_swap(value,require_sequences=False):
+    from labremote.configuration.dac import DeviceConfig
+    from labremote.devices.dac.sequence import VoltageSequence
+    from labremote.operation.dac.timing import SequenceOptions
+    if not isinstance(value,dict) or set(value)!=set(swap_defaults()) or type(value['enabled']) is not bool:
+        raise ValueError('Invalid Ion Check DAC swap settings')
+    for ch in ('EA','EC'):
+        entry=value[ch]
+        if not isinstance(entry,dict) or set(entry)!=set(swap_defaults()[ch]):
+            raise ValueError(ch+': invalid DAC swap settings')
+        if not isinstance(entry['device'],str) or not entry['device'].strip():raise ValueError(ch+': select a DAC')
+        if not isinstance(entry['source_path'],str):raise ValueError('Invalid sequence source path')
+        if not isinstance(entry['sequence_options'],dict):raise ValueError('Invalid sequence options')
+        SequenceOptions.from_dict(entry['sequence_options'])
+        seq=entry['sequence']
+        if seq is None:
+            if value['enabled'] and require_sequences:raise ValueError(ch+': swap sequence를 선택하세요.')
+        else:
+            if not isinstance(seq,dict):raise ValueError(ch+': invalid sequence snapshot')
+            VoltageSequence.from_dict(seq,DeviceConfig.from_dict(seq.get('configuration'),ch))
+    if value['enabled'] and value['EA']['device'].casefold()==value['EC']['device'].casefold():
+        raise ValueError('EA와 EC는 서로 다른 DAC를 선택하세요.')
+    return deepcopy(value)
 
 def validate(value,require_thresholds=False):
-    value=deepcopy(value)
-    if isinstance(value,dict) and type(value.get('schema_version')) is int and value['schema_version']==1 and set(value)==set(defaults())-{'mapping'}:
-        value.update(schema_version=2,mapping=default_mapping())
-    if not isinstance(value,dict) or set(value)-{'fpga_mapping'}!=set(defaults())-{'fpga_mapping'} or type(value['schema_version']) is not int or value['schema_version']!=2:
+    value=migrate(value)
+    if not isinstance(value,dict) or set(value)-{'fpga_mapping'}!=set(defaults())-{'fpga_mapping'} or type(value['schema_version']) is not int or value['schema_version']!=3:
         raise ValueError('Invalid Ion Check settings schema')
+    value['swap']=validate_swap(value['swap'])
     value['mapping']=validate_mapping(value['mapping'])
     if not EDITING.get() and 'fpga_mapping' in value:
         from labremote.devices.fpga.routing import validate as validate_routing
         validate_routing(value,'ion_check')
-    for key in ('exposure_us','settle_us','max_attempts'):
+    for key in ('exposure_us','settle_us'):
         if type(value[key]) is not int or not 1<=value[key]<=10000:raise ValueError(key+' must be 1..10000')
+    if type(value['max_rechecks']) is not int or not 0<=value['max_rechecks']<=10000:raise ValueError('max_rechecks must be 0..10000')
     for key,lo,hi in [('retry_delay_s',0,3600),('timeout_s',.1,600)]:
         v=value[key]
         if type(v) not in (int,float) or not math.isfinite(v) or not lo<=v<=hi:raise ValueError('Invalid '+key)

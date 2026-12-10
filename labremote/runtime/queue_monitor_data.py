@@ -179,7 +179,7 @@ class ResultStore:
             for path in sorted(p for p in discovered if p.name=='samples.json' and directory in p.parents):
                 try:
                     cfg=self.read(path.parent/'configuration.json')
-                    if cfg.get('dac') in ('not_connected','not_implemented'):
+                    if cfg.get('experiment')=='ion_check' or cfg.get('dac') in ('not_connected','not_implemented'):
                         output.append(dict(kind='ion',settings=cfg['settings'],samples=self.read(path),status='running',path=str(path.parent/'result.json')))
                 except Exception as exc:warnings.append(f'{step["step_id"]}: {exc}')
         # Legacy frozen Ion Check workflow stores history in the workflow return value.

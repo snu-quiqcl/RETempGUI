@@ -1,7 +1,7 @@
 """One B/A/C acquisition; FIFO = [A count, B count, C count, 0x10].
 
 Counts are the sum of selected PMT inputs. Keep their sum below 65536.
-Normal completion leaves A/C and both 7G pairs on, B/2G/MW off.
+Start and normal completion set A/B/C and both 7G pairs on, 2G/MW off.
 Cancellation/error output recovery belongs to the caller, not this builder.
 """
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram, reg
@@ -61,10 +61,11 @@ def build_program(parameters):
         setattr(s, done, s.nop())
 
     counters(0)
+    lasers(a=1, b=1, c=1)
     measure(0, 1, 0, count_b)
     measure(1, 0, 0, count_a)
     measure(0, 0, 1, count_c)
-    lasers(a=1, c=1)
+    lasers(a=1, b=1, c=1)
     s.branch_if_equal('overflow_result', overflow, 1)
     s.write_to_fifo(count_a, count_b, count_c, 0x10)
     s.stop()
