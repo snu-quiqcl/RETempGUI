@@ -15,6 +15,8 @@ class OvenTimeout(TimeoutError):
 
 
 class OvenLoadTask(WorkflowTask):
+    # One automatic loading controller owns CCD detection and its shutdown interlocks.
+    independent_executions=False
     timeout_s = 600.
 
     def __init__(self, psu, relays, ccd):

@@ -1,6 +1,7 @@
-"""Ion Check correction rounds and DAC state held for one complete Ion Check run."""
+"""Ion Check correction rounds and initial DAC snapshots; each correction uses a separate device request."""
 from copy import deepcopy
 import threading
+import time
 
 from labremote.api.devices import DeviceAPI, device_api
 from labremote.runtime.jobs import WorkflowGroup
@@ -48,45 +49,19 @@ class Recovery:
     def _independent(self,worker,label,callback):
         # A cancelled measurement must not cancel voltage restoration or lease release.
         group=WorkflowGroup();group.owner=self.runner.group.owner;group.owns_execution=False
+        group.critical_cleanup=True
         return DeviceAPI(worker,group=group)._submit(label,callback).wait()
 
     def prepare(self):
-        for worker in self.workers.values():
-            worker.reserve_ion_check(self.runner.group.owner);self.reserved.append(worker)
-        if self.workers:
-            self.thread=threading.Thread(target=self._keepalive,name='IonCheck-DAC-lease',daemon=True)
-            self.thread.start()
         for ch,worker in self.workers.items():
             self.runner.check()
-            with self.locks[ch]:
-                def acquire(w):
-                    status=w.synchronize()
-                    cfg=DeviceConfig.from_dict(status['configuration'],ch)
-                    VoltageSequence.from_dict(self.settings[ch]['sequence'],cfg)
-                    if status.get('shared_control_version',0)<1:
-                        raise ValueError('DAC shared control 지원 서버가 필요합니다.')
-                    token=w.raw_device.acquire_control(w.configuration_id)
-                    w.control_token=token;self.leases[ch]=token
-                    # Capture after acquisition so another client cannot change this state.
-                    status=w.synchronize()
-                    state=VoltageSet.from_values(cfg,status['last_sent'])
-                    self.snapshots[ch]=deepcopy(state.by_id)
-                    return status
-                self._independent(worker,'ION_DAC_PREPARE',acquire)
+            def snapshot(w, chamber=ch):
+                status=w.synchronize()
+                cfg=DeviceConfig.from_dict(status['configuration'],chamber)
+                VoltageSequence.from_dict(self.settings[chamber]['sequence'],cfg)
+                self.snapshots[chamber]=deepcopy(VoltageSet.from_values(cfg,status['last_sent']).by_id)
+            self.runner.call(DeviceAPI(worker,group=self.runner.group)._submit('ION_DAC_PREPARE',snapshot))
         self.check()
-
-    def _keepalive(self):
-        while not self.stop.wait(2):
-            for ch,worker in self.workers.items():
-                # Running sequences renew their own lease; keep renewing the other DAC.
-                if not self.locks[ch].acquire(blocking=False):continue
-                try:
-                    token=self.leases.get(ch)
-                    if token is not None:
-                        self._independent(worker,'ION_DAC_RENEW',lambda w,t=token:w.raw_device.renew_control(t))
-                except Exception as exc:
-                    self.error=exc;self.runner.group.stop.set();return
-                finally:self.locks[ch].release()
 
     def check(self):
         if self.error is not None:raise RuntimeError('DAC control lease failed: '+str(self.error)) from self.error
@@ -101,8 +76,20 @@ class Recovery:
             if ch not in self.touched:self.touched.append(ch)  # Includes partially sent sequences.
             try:
                 entry=self.settings[ch]
-                result=self.runner.call(device_api(self.workers[ch],group=self.runner.group).run_sequence(
-                    entry['sequence'],sequence_options=entry['sequence_options']))
+                def execute(w):
+                    try:
+                        return w.run_remote('sequence',dict(sequence=entry['sequence'],sequence_options=entry['sequence_options']))
+                    except BaseException:
+                        # Restore before this DAC operation releases its place in the FIFO.
+                        try:
+                            self._restore_in_worker(w,ch)
+                            self.restoration[ch]=dict(status='completed')
+                        except Exception as restore_error:
+                            self.restoration[ch]=dict(status='failed',error=str(restore_error))
+                            raise ConnectionError('Ion Check DAC restoration failed: '+str(restore_error)) from restore_error
+                        raise
+                self.restoration.pop(ch,None)
+                result=self.runner.call(DeviceAPI(self.workers[ch],group=self.runner.group)._submit('ION_DAC_SWAP',execute))
                 event.update(status='completed',result=result)
             except Exception as exc:
                 event.update(status='failed',error=str(exc));raise
@@ -111,38 +98,25 @@ class Recovery:
     def _restore(self,ch):
         self.runner.publish(phase='restoring',dac_event=dict(round=None,chamber=ch,status='restoring'))
         try:
-            def restore(w):
-                w.synchronize()
-                state=VoltageSet.from_values(w.config,self.snapshots[ch])
-                # One full Apply using this DAC's selected LDAC mode; no reverse sequence.
-                entry=self.settings[ch];options=SequenceOptions.from_dict(entry['sequence_options'])
-                return w._apply(state,entry['sequence'].get('use_ldac',True),ManualTiming(0,options.pre_ldac_ms,0))
-            self._independent(self.workers[ch],'ION_DAC_RESTORE',restore)
+            self._independent(self.workers[ch],'ION_DAC_RESTORE',lambda w:self._restore_in_worker(w,ch))
             self.restoration[ch]=dict(status='completed')
         except Exception as exc:self.restoration[ch]=dict(status='failed',error=str(exc))
         self.runner.publish(dac_event=dict(round=None,chamber=ch,status='restored' if self.restoration[ch]['status']=='completed' else 'restore_failed'))
 
-    def finish(self,success):
-        self.stop.set()
-        if self.thread is not None:self.thread.join()
-        success=success and self.error is None and not self.runner.handle.cancelled()
+    def _restore_in_worker(self,w,ch):
+        w.synchronize()
+        state=VoltageSet.from_values(w.config,self.snapshots[ch])
+        entry=self.settings[ch];options=SequenceOptions.from_dict(entry['sequence_options'])
         try:
-            if not success:
-                for ch in self.touched:self._restore(ch)
-            for ch,token in tuple(self.leases.items()):
-                worker=self.workers[ch]
-                try:
-                    self._independent(worker,'ION_DAC_RELEASE',lambda w,t=token:w.raw_device.release_control(t))
-                except Exception as exc:
-                    self.release_errors[ch]=str(exc)
-                    # A failed finalization also attempts restoration while still reserved.
-                    if success:
-                        for target in self.touched:
-                            if target not in self.restoration:self._restore(target)
-                        success=False
-                finally:worker.control_token=None
-        finally:
-            for worker in self.reserved:worker.release_ion_check(self.runner.group.owner)
+            return w._apply(state,entry['sequence'].get('use_ldac',True),ManualTiming(0,options.pre_ldac_ms,0))
+        except Exception as exc:
+            raise ConnectionError('DAC initial voltage restoration unconfirmed: '+str(exc)) from exc
+
+    def finish(self,success):
+        success=success and self.error is None and not self.runner.handle.cancelled()
+        if not success:
+            for ch in self.touched:
+                if ch not in self.restoration:self._restore(ch)
         return self.report()
 
     def report(self):

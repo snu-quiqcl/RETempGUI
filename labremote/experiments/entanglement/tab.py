@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.configuration.paths import PROJECT_ROOT
 from labremote.ui.responsive import FlowLayout
 from labremote.devices.fpga.mapping import settings_path
@@ -65,7 +66,7 @@ class EntanglementTab(QtWidgets.QWidget):
         except Exception as exc:c=self.config_module.defaults(); self.status.setText(str(exc))
         self.populate(c); self.render(Accumulator(c).data(),c)
         worker.task_progress.connect(self.progress)
-        self.timer=QtCore.QTimer(self); self.timer.timeout.connect(self.controls); self.timer.start(300); self.controls()
+        self.timer=ChangeRefresh(self); self.timer.timeout.connect(self.controls); self.timer.start(300); self.controls()
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,scroll)
 
@@ -140,10 +141,10 @@ class EntanglementTab(QtWidgets.QWidget):
 
     def controls(self):
         w=self.worker; running=getattr(w,self.experiment+"_runner").running(); busy=w.has_requests() or w.waveform_runner.running() or any(t.running() for t in w._background_tasks)
-        self.run.setEnabled(w.ps is not None and not w.connection_error and not w._closing and not busy)
-        self.stop.setEnabled(running); self.settings_panel.setEnabled(not running); self.open_button.setEnabled(not running)
-        self.directory.setEnabled(not running); self.folder_button.setEnabled(not running)
-        self.queue.setEnabled(not running and not (getattr(self.host,'queue_tab',None) and self.host.queue_tab.still_running()))
+        self.run.setEnabled(w.ps is not None and not w.connection_error and not w._closing)
+        self.stop.setEnabled(running); self.settings_panel.setEnabled(True); self.open_button.setEnabled(True)
+        self.directory.setEnabled(True); self.folder_button.setEnabled(True)
+        self.queue.setEnabled(not (getattr(self.host,'queue_tab',None) and self.host.queue_tab.still_running()))
 
     def progress(self,label,state):
         runner=getattr(self.worker,self.experiment+"_runner")
@@ -181,4 +182,4 @@ class EntanglementTab(QtWidgets.QWidget):
             except Exception as exc:self.status.setText(str(exc))
 
     def shutdown(self):
-        self.timer.stop(); self.live_view.stop(); getattr(self.worker,self.experiment+"_runner").cancel()
+        self.timer.stop(); self.live_view.stop(); self.api._stop_task(getattr(self.worker,self.experiment+"_runner"))

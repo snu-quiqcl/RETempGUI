@@ -91,7 +91,7 @@ class InputState(QtCore.QObject):
         self.models={};self.model_seen={};self.model_pending=set();self._restoring=False;self._invalid=False
         self._original=self.path.read_bytes() if self.path.exists() else None
         self.autosave=QtCore.QTimer(self);self.autosave.setInterval(1500)
-        self.autosave.timeout.connect(self.checkpoint);self.autosave.start()
+        self.autosave.setSingleShot(True);self.autosave.timeout.connect(self.checkpoint)
         self.defaults_path=Path(defaults_path) if defaults_path is not None else DEFAULT_INPUTS
         self.defaults=load_input_defaults(self.defaults_path,self.report)
         self.timer=QtCore.QTimer(self);self.timer.setSingleShot(True);self.timer.setInterval(150)
@@ -225,7 +225,13 @@ class InputState(QtCore.QObject):
             if window is self.owner or getattr(window,'owner',None) is self.owner:
                 if event.type()!=QtCore.QEvent.Polish:self._generation+=1
                 self.schedule()
+        if self.active and isinstance(watched,W.QWidget) and event.type() in (QtCore.QEvent.MouseButtonRelease,QtCore.QEvent.KeyRelease,QtCore.QEvent.Wheel):
+            window=watched.window()
+            if window is self.owner or getattr(window,'owner',None) is self.owner:self.schedule_save()
         return False
+
+    def schedule_save(self,*args):
+        if self.active and not self._restoring:self.autosave.start()
 
     def restore(self):
         if not self.active or self._restoring:return
@@ -240,6 +246,15 @@ class InputState(QtCore.QObject):
         for key,widget in tuple(self.model_widgets.items()):
             if self.model_seen.get(key) is widget:continue
             self.model_seen[key]=widget
+            for name in ('changed','itemChanged','currentIndexChanged'):
+                signal=getattr(widget,name,None)
+                if hasattr(signal,'connect'):signal.connect(self.schedule_save)
+            model=getattr(widget,'model',None)
+            if callable(model):
+                model=model()
+                for name in ('dataChanged','rowsInserted','rowsRemoved','modelReset'):
+                    signal=getattr(model,name,None)
+                    if hasattr(signal,'connect'):signal.connect(self.schedule_save)
             if key in self.models:
                 try:restore_model(widget,self.models[key])
                 except Exception as exc:self.model_pending.add(key);self.report(key+': '+str(exc))
@@ -256,6 +271,9 @@ class InputState(QtCore.QObject):
             binding=getattr(widget,'_input_restore',{})
             fresh=self.seen.get(key) is not widget;self.seen[key]=widget
             if fresh:
+                for name in ('valueChanged','toggled','currentIndexChanged','textChanged','editingFinished'):
+                    changed=getattr(widget,name,None)
+                    if hasattr(changed,'connect'):changed.connect(self.schedule_save)
                 signal=getattr(widget,'editingFinished',None) or getattr(widget,'sliderReleased',None)
                 if signal is not None:signal.connect(lambda k=key:self.pending.pop(k,None))
             if fresh and isinstance(widget,W.QComboBox):

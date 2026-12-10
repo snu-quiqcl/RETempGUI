@@ -6,21 +6,23 @@ _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='result-read')
 
 
 class ResultLoader(QtCore.QObject):
+    finished = QtCore.pyqtSignal(object)
     def __init__(self, parent):
         super().__init__(parent)
         self.future = None
-        self.timer = QtCore.QTimer(self)
-        self.timer.setInterval(100)
-        self.timer.timeout.connect(self.poll)
+        self.finished.connect(self.complete)
 
     def start(self, read, ready, failed):
         self.cancel()
         self.ready, self.failed = ready, failed
         self.future = _pool.submit(read)
-        self.timer.start()
+        self.future.add_done_callback(self.notify_finished)
+
+    def notify_finished(self,future):
+        try:self.finished.emit(future)
+        except RuntimeError:pass  # The view was destroyed while its file was loading.
 
     def cancel(self):
-        self.timer.stop()
         if self.future is not None:
             self.future.cancel()
         self.future = None
@@ -28,9 +30,12 @@ class ResultLoader(QtCore.QObject):
     def poll(self):
         if self.future is None or not self.future.done():
             return
-        future = self.future
+        self.complete(self.future)
+
+    @QtCore.pyqtSlot(object)
+    def complete(self,future):
+        if future is not self.future:return
         self.future = None
-        self.timer.stop()
         try:
             value = future.result()
             self.ready(value)

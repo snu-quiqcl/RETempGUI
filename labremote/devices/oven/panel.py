@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 """CCD-side controls; no device reads/waits on the GUI thread."""
 from types import SimpleNamespace
 from PyQt5 import QtCore, QtWidgets
@@ -82,9 +83,8 @@ class OvenPanel(QtWidgets.QGroupBox):
         self.psu.task_progress.connect(lambda label,state:self._progress(state))
         self.psu.handle_changed.connect(self._operation_changed)
         self.relays.handle_changed.connect(self._operation_changed)
-        self.timer = QtCore.QTimer(self);self.timer.setInterval(250)
+        self.timer = ChangeRefresh(self);self.timer.setInterval(250)
         self.timer.timeout.connect(self._tick);self.timer.start()
-        self._next_read = 0
 
     def _profile(self):
         voltage,current=PROFILES[self.chamber+'_'+self.isotope.currentText()]
@@ -111,6 +111,8 @@ class OvenPanel(QtWidgets.QGroupBox):
     def _connected(self):
         if all(w.ps is not None and not w.io_fault and not w.connection_error for w in (self.psu,self.relays)):
             self.state.setText('Oven devices connected · live readback verified · output unchanged')
+            from labremote.runtime.auto_monitor import AUTO_MONITOR
+            AUTO_MONITOR.subscribe(self.psu,('OVEN_READBACK',lambda w:power.read_snapshot(w.ps)),2.)
 
     def _start(self):
         if self.task.running():return
@@ -202,10 +204,6 @@ class OvenPanel(QtWidgets.QGroupBox):
                 for worker in (self.psu,self.relays):worker.shutdown()
             if not self.still_running():self.timer.stop()
             return
-        if not active and ready and time.monotonic()>=self._next_read and not self.psu.has_requests():
-            self._next_read=time.monotonic()+2
-            from labremote.runtime.auto_monitor import AUTO_MONITOR
-            AUTO_MONITOR.request(self.psu, ('OVEN_READBACK',lambda w:power.read_snapshot(w.ps)))
 
     def shutdown(self):
         self._closing=True

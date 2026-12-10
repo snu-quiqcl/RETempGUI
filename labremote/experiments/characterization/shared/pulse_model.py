@@ -40,7 +40,7 @@ def fields(kind):
         ('max_precession_count','Delay points (from 0)',1,512,0,1),('fit_low_hz','Fit minimum (Hz)',0,5e7,3,1),('fit_high_hz','Fit maximum (Hz, 0=auto)',0,5e7,3,1)]
     else:result += [('WAIT_AOM','AOM wait (us)',0,655.35,2,.1),('T_PI','π pulse (us)',.07,655.35,2,.01),('N_repeat','Repeats / state',1,65535,0,1)]
     return result+[('N_average','Shots / point' if kind=='ramsey' else 'Attempts / batch',1,65535 if kind=='ramsey' else 1024,0,1),
-        ('N_threshold','Bright threshold (>=)',0,65535,0,1),('timeout_s','Timeout / scan (s)' if kind=='ramsey' else 'Timeout / batch (s)',.1,3600,1,1)]
+        ('N_threshold','Bright threshold (>=)',0,65535,0,1),('timeout_s','Timeout / scan (s)' if kind=='ramsey' else 'Timeout / entire run (s)',.1,3600,1,1)]
 
 def validate(kind,value):
     if not isinstance(value,dict):raise ValueError('Invalid experiment settings')

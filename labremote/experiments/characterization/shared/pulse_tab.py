@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.ui.responsive import FlowLayout
 from labremote.ui.pin_selector import PinSelector
 from labremote.devices.fpga.mapping import settings_path
@@ -55,7 +56,7 @@ class PulseExperimentTab(QtWidgets.QWidget):
         self.config_valid=False
         try:self.populate(model.load(kind,chamber));self.config_valid=True
         except Exception as exc:self.status.setText(str(exc))
-        self.timer=QtCore.QTimer(self);self.timer.setInterval(500);self.timer.timeout.connect(self.controls);self.timer.start()
+        self.timer=ChangeRefresh(self);self.timer.setInterval(500);self.timer.timeout.connect(self.controls);self.timer.start()
         worker.task_progress.connect(self.progress);self.controls()
 
     @property
@@ -100,22 +101,26 @@ class PulseExperimentTab(QtWidgets.QWidget):
             handle=getattr(self.api,"run_"+self.kind)(self.chamber,settings=c,directory=self.directory.text())
             if handle.done.is_set() and handle.error:raise handle.error
             self.live_plot=None;self.live_revision=0
+            self.own_handle=handle
             self.run_id=handle.request_id;self.rendered_id=None;self.live={};self.live_axis=None;self.live_lines={};self.figure.clear();self.canvas.draw_idle();self.summary.clear();self.status.setText('Starting · '+self.run_id)
         except Exception as exc:self.status.setText(str(exc))
         self.controls()
 
     def controls(self):
         for box in self.roles.values():box.refresh()
-        runner=getattr(self.worker,self.kind+"_runner");active=runner.running()
+        runner=getattr(self.worker,self.kind+"_runner");run=runner.execution(chamber=self.chamber);active=run is not None and not run.handle.done.is_set()
         busy=self.worker.has_requests() or self.worker.waveform_runner.running() or any(t.running() for t in self.worker._background_tasks)
-        self.start_button.setEnabled(self.config_valid and self.worker.ps is not None and not self.worker.connection_error and not self.worker._closing and not busy)
-        self.stop_button.setEnabled(active and runner.settings['settings']['chamber']==self.chamber)
-        self.mapping.setEnabled(not active)
-        for field in (*self.fields.values(),*self.roles.values(),*self.config_buttons):field.setEnabled(not active)
+        self.start_button.setEnabled(self.config_valid and self.worker.ps is not None and not self.worker.connection_error and not self.worker._closing)
+        # Queue SPAM can use explicit pins without an EA/EC chamber identity.
+        self.stop_button.setEnabled(any(not h.done.is_set() for h in self.api._task_handles.get(runner,[])))
+        self.mapping.setEnabled(True)
+        for field in (*self.fields.values(),*self.roles.values(),*self.config_buttons):field.setEnabled(True)
 
     def progress(self,label,state):
         runner=getattr(self.worker,self.kind+'_runner')
-        if label!=self.kind.upper() or state.get('chamber')!=self.chamber or state.get('run_id')!=runner.state.get('run_id'):return
+        if label!=self.kind.upper() or state.get('chamber')!=self.chamber:return
+        own=getattr(self,'own_handle',None)
+        if own is not None and not own.done.is_set() and state.get('run_id')!=own.request_id:return
         if self.run_id!=state['run_id']:
             self.live_plot=None;self.live_revision=0
             self.rendered_id=None;self.figure.clear();self.canvas.draw_idle();self.summary.clear()

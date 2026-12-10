@@ -26,8 +26,6 @@ class PhaseRabiRunner(WorkflowTask):
         join_completed((self.worker,))
         c,phases,times,skipped=rabi.validate(settings)
         with _TASK_LOCK:
-            if self.worker.has_requests() or self.worker.waveform_runner.running() or any(t.running() for t in self.worker._background_tasks):
-                raise RuntimeError('다른 FPGA 작업이 끝난 뒤 실행하세요.')
             return self.launch(self._execute,(self.worker,),dict(settings=c,phases=phases,times=times,
                 skipped=skipped,directory=str(tab_data_directory(directory,'phase_rabi'))),parent=parent)
 

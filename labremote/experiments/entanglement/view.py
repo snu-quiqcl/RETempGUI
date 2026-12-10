@@ -10,21 +10,32 @@ def prepare(data,settings):
     return dict(accumulated=decay_fits(data,settings),latest_batch=decay_fits(last,settings))
 
 class EntanglementView(QtCore.QObject):
+    finished=QtCore.pyqtSignal()
     def __init__(self,widget,figure,canvas,on_error):
         super().__init__(widget)
         self.widget,self.figure,self.canvas,self.on_error=widget,figure,canvas,on_error
         self.pending=None;self.active=None;self.future=None;self.plot=None
         self.last_submission=None
         self.timer=QtCore.QTimer(self);self.timer.setInterval(1000)
-        self.timer.timeout.connect(self.tick);self.timer.start()
+        self.timer.setSingleShot(True);self.timer.timeout.connect(self.tick)
+        self.finished.connect(self.tick);widget.installEventFilter(self);self.stopped=False
 
     def submit(self,data,settings):
         if self.last_submission is not None and self.last_submission[0] is data and self.last_submission[1]==settings:return
         self.last_submission=(data,settings)
         self.pending=(data,settings)
+        if not self.timer.isActive() and self.future is None:self.timer.start()
+
+    def eventFilter(self,obj,event):
+        if event.type()==QtCore.QEvent.Show and not self.stopped:self.timer.start(0)
+        return False
+
+    def notify_finished(self,future):
+        try:self.finished.emit()
+        except RuntimeError:pass
 
     def tick(self):
-        if not self.widget.isVisible():return
+        if self.stopped or not self.widget.isVisible():return
         if self.future is not None:
             if not self.future.done():return
             data,settings=self.active
@@ -38,7 +49,8 @@ class EntanglementView(QtCore.QObject):
         if self.pending is not None:
             self.active=self.pending;self.pending=None
             self.future=_pool.submit(prepare,*self.active)
+            self.future.add_done_callback(self.notify_finished)
 
     def stop(self):
-        self.timer.stop();self.pending=None
+        self.stopped=True;self.timer.stop();self.pending=None
         if self.future is not None:self.future.cancel()

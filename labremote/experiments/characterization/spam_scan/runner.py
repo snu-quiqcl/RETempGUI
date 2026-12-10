@@ -31,6 +31,10 @@ class SpamScanRunner(WorkflowTask):
         if self.handle is not None and self.handle.done.is_set():
             self.join()
         c = model.validate(settings)
+        from labremote.experiments.characterization.shared.streaming import preflight
+        xs,ys=model.axis_values(c['x']),model.axis_values(c['y'])
+        for x in (xs[0],xs[-1]):
+            for y in (ys[0],ys[-1]):preflight('spam',model.settings_at(c,x,y))
         resolved = {}
         for key in ('x', 'y'):
             axis = c[key]
@@ -44,30 +48,10 @@ class SpamScanRunner(WorkflowTask):
         participants = tuple(dict.fromkeys([self.worker, *resolved.values()]))
         from labremote.runtime.characterization_guard import join_completed
         join_completed(participants)
-        with _TASK_LOCK, ExitStack() as locks:
-            for worker in sorted(set(resolved.values()), key=id):
-                locks.enter_context(worker._lock)
-            if self.running():
-                raise RuntimeError('SPAM 2D Scan is already running')
-            for worker in participants:
-                if worker.has_foreground_requests() or any(t.running() for t in worker._background_tasks):
-                    raise RuntimeError('장비 작업 종료 후 시작하세요: ' + worker.name)
+        with _TASK_LOCK:
             self.axis_workers = resolved
             request = dict(settings=c, directory=str(characterization_directory(directory, c['spam']['chamber'], 'spam_2d')))
-            handle = self.launch(self._execute, participants, request, parent)
-            if not (handle.done.is_set() and handle.error):
-                for worker in resolved.values():
-                    worker._spam_scan_owner = self.group.owner
-            return handle
-
-    def _run(self, callback, handle):
-        try:
-            super()._run(callback, handle)
-        finally:
-            for worker in self.axis_workers.values():
-                with worker._lock:
-                    if getattr(worker, '_spam_scan_owner', None) is self.group.owner:
-                        worker._spam_scan_owner = None
+            return self.launch(self._execute, participants, request, parent)
 
     def validate_device(self, axis):
         from labremote.runtime.parameters import registry
@@ -215,13 +199,14 @@ class SpamScanRunner(WorkflowTask):
         finally:
             self.publish(phase='Restoring / saving')
             # A fresh cancellation token permits cleanup after Stop; preserve
-            # the original execution owner so the reserved FPGA stays owned.
+            # the request identity for diagnostics; no device remains reserved.
             for key in reversed(tuple(self.axis_workers)):
                 if key not in touched or not c['restore']:
                     continue
                 cleanup = WorkflowGroup()
                 cleanup.owner = self.group.owner
                 cleanup.owns_execution = False
+                cleanup.critical_cleanup = True
                 try:
                     restore_value = initial[key]
                     if model.is_dds_frequency(c[key]):

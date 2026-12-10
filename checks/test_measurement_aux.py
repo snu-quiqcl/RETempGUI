@@ -278,6 +278,7 @@ class CleanupTests(unittest.TestCase):
         for exp in EXPERIMENTS:
             with self.subTest(exp=exp),m.scope(PROFILE,exp):
                 c=settings(exp,AUX);controller=Mock();programs=[]
+                if exp in ('rabi','spam'):c.update(T_cool=50000,T_cool_repeat=7)
                 controller._run.side_effect=lambda program,*args:programs.append(program)
                 if exp.startswith('entanglement'):
                     module=import_module('labremote.experiments.'+exp+'.acquisition')

@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.devices.fpga.mapping import settings_path, signal_token
 from labremote.devices.fpga.mapping import bound_methods
 """Micromotion UI; all hardware work goes through existing FPGA/DAC queues."""
@@ -102,7 +103,7 @@ class MicromotionPage(W.QWidget):
         except Exception as exc:self.populate(config.defaults());self.status.setText(str(exc))
         self.report=self.empty_report();self.render()
         worker.task_progress.connect(self.progress)
-        self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(500)
+        self.timer=ChangeRefresh(self);self.timer.timeout.connect(self.tick);self.timer.start(500)
         split.setSizes([340,1000]);self.tick()
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,scroll)
@@ -189,11 +190,11 @@ class MicromotionPage(W.QWidget):
         busy=w.has_requests() or w.waveform_runner.running() or any(t.running() for t in w._background_tasks)
         connected=w.ps is not None and not w.connection_error and not w._closing
         needs_dac=self.experiment_mode=='scan'
-        self.run.setEnabled(connected and not busy and (not needs_dac or bool(self._dac_workers)))
-        self.stop.setEnabled(running);self.settings_panel.setEnabled(not running)
-        for widget in (self.directory,self.folder_button,self.open_button):widget.setEnabled(not running)
-        self.slider.setEnabled(not running and bool((self.report or {}).get('valley',{}).get('valid')))
-        self.apply.setEnabled(connected and not busy and self.can_apply())
+        self.run.setEnabled(connected and (not needs_dac or bool(self._dac_workers)))
+        self.stop.setEnabled(running);self.settings_panel.setEnabled(True)
+        for widget in (self.directory,self.folder_button,self.open_button):widget.setEnabled(True)
+        self.slider.setEnabled(bool((self.report or {}).get('valley',{}).get('valid')))
+        self.apply.setEnabled(connected and self.can_apply())
 
     def progress(self,label,state):
         if label!='MICROMOTION' or state.get('run_id')!=self.worker.micromotion_runner.state.get('run_id'):return
@@ -290,7 +291,7 @@ class MicromotionPage(W.QWidget):
             except Exception as exc:self.status.setText(str(exc))
 
     def shutdown(self):
-        self.timer.stop();self.worker.micromotion_runner.cancel()
+        self.timer.stop();self.api._stop_task(self.worker.micromotion_runner)
 
 
 @bound_methods(None)

@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.configuration.preset_paths import experiment_preset_path
 """Independent SPAM 2D Scan editor and live result viewer."""
 from pathlib import Path
@@ -221,7 +222,7 @@ class SpamScanTab(W.QWidget):
         self.hint = W.QLabel('회색: 미측정 / 유효 데이터 없음 · ×: 실패/중단 · Fidelity는 accepted sample 기준'); self.hint.setWordWrap(True); right.addWidget(self.hint)
         self.x.changed.connect(self.axis_changed); self.y.changed.connect(self.axis_changed)
         self.populate_spam(spam.load('spam', chamber))
-        self.timer = QtCore.QTimer(self); self.timer.setInterval(500); self.timer.timeout.connect(self.controls); self.timer.start()
+        self.timer = ChangeRefresh(self); self.timer.setInterval(500); self.timer.timeout.connect(self.controls); self.timer.start()
         worker.task_progress.connect(self.progress)
         self.controls()
 
@@ -259,10 +260,10 @@ class SpamScanTab(W.QWidget):
             for axis in (self.x, self.y): axis.refresh_devices(workers); axis.update_preview()
         ready = self.worker.ps is not None and not self.worker.connection_error and not self.worker._closing
         busy = self.worker.has_foreground_requests() or any(t.running() for t in self.worker._background_tasks)
-        self.start_button.setEnabled(ready and not busy and self.x.preview_valid and self.y.preview_valid)
+        self.start_button.setEnabled(ready and self.x.preview_valid and self.y.preview_valid)
         self.stop_button.setEnabled(active and runner.settings['settings']['spam']['chamber'] == self.chamber)
-        self.settings_panel.setEnabled(not active)
-        for widget in (self.directory, self.browse, self.open_button): widget.setEnabled(not active)
+        self.settings_panel.setEnabled(True)
+        for widget in (self.directory, self.browse, self.open_button): widget.setEnabled(True)
         self.export_button.setEnabled(self.dataset is not None)
         if not active: self.axis_changed()
 
@@ -280,7 +281,7 @@ class SpamScanTab(W.QWidget):
         except Exception as exc: self.status.setText(str(exc))
         self.controls()
 
-    def stop(self): self.worker.spam_scan_runner.cancel()
+    def stop(self): self.api._stop_task(self.worker.spam_scan_runner)
 
     def progress(self, label, state):
         runner = self.worker.spam_scan_runner

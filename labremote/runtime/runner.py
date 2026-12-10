@@ -21,9 +21,6 @@ class OperationRunner:
         token = CURRENT_JOB.set(handle)
         runner_token = None
         record_token = None
-        handle.status = 'running'
-        handle.notify()
-        self.handle_changed.emit(handle)
         self.busy_changed.emit(True)
         ramp = handle.action in ('OUTPUT', 'SET_POWER')
         if ramp: self.ramp_active.emit(True)
@@ -40,19 +37,40 @@ class OperationRunner:
                     from labremote.configuration.device_config import load_device_config
                     record = RunRecord(handle.action, {'request_id':handle.request_id, 'device':str(self._execution_device), 'config':load_device_config(self.family, self.name or ''), 'parameters':log_value(handle.arguments)})
                     record_token = CURRENT_RECORD.set((record, lambda message: self.failure.emit('LOG', message)))
-                identity = self._execution_device or ('unconnected', id(self))
-                session = DEFAULT_MANAGER.acquire({identity})
+                identity = getattr(handle,'operation_device',None) or self._execution_device or ('unconnected', id(self))
+                session = DEFAULT_MANAGER.acquire({identity},request=getattr(handle,'device_ticket',None),check_cancelled=handle.check_cancelled)
                 session.worker = worker
                 runner_token = CURRENT_OWNER.set(session)
+                if handle.action not in ('CONNECT','DISCONNECT'):DEFAULT_MANAGER.check_available(identity)
+                import time
+                handle.started_at=time.monotonic()
+                handle.status='running';handle.notify();self.handle_changed.emit(handle)
                 if self.raw_device is not None:
                     self.ps = DeviceProxy(self.raw_device, self._execution_device, self.family)
-                result = handle.callback(self)
+                with self.operation_scope(handle):
+                    result = handle.callback(self)
                 handle.check_cancelled()
                 self._timed_out = False
                 if handle.action == 'CONNECT':
+                    if self._execution_device:DEFAULT_MANAGER.recovered(self._execution_device)
                     from .auto_monitor import AUTO_MONITOR
                     AUTO_MONITOR.reconnected(self)
         except Exception as exc:
+            if self.family=='fpga':
+                import serial
+                cause=exc;seen=set()
+                while cause is not None and id(cause) not in seen:
+                    seen.add(id(cause))
+                    if isinstance(cause,serial.SerialException):
+                        original=exc
+                        exc=ConnectionError('USB/serial fault; sequencer STOP and output cleanup unconfirmed: '+str(original))
+                        exc.__cause__=original
+                        break
+                    cause=cause.__cause__ or cause.__context__
+            if getattr(handle,'critical_cleanup',False) and not isinstance(exc,(ConnectionError,OperationCancelled)):
+                original=exc
+                exc=ConnectionError('Restoration unconfirmed: '+str(original))
+                exc.__cause__=original
             error = exc
             if handle.group is not None: handle.group.stop.set()
             timeout = isinstance(exc, TimeoutError) or 'Server did not reply before timeout' in str(exc)
@@ -61,17 +79,20 @@ class OperationRunner:
                 AUTO_MONITOR.timed_out(self)
                 handle.auto_monitor_timeout_latched = True
                 # The client already rebuilt the socket, without retrying the request.
-                if self.family == 'fpga' or getattr(self.cli, 'consecutive_timeouts', 2 if self._timed_out else 1) >= 2:
-                    self.connection_error = True
-                    self._disconnect()
-                    self.disconnected.emit('FPGA timeout: reconnect explicitly; verify hardware state' if self.family == 'fpga' else 'Connection error: server did not respond after socket recreation')
+                if self._execution_device:DEFAULT_MANAGER.fail(self._execution_device,exc)
+                self.connection_error = True
+                self._disconnect()
+                self.disconnected.emit('Transport timeout: device state unconfirmed; reconnect explicitly')
                 self._timed_out = True
             elif isinstance(exc, ConnectionError):
+                if self._execution_device:DEFAULT_MANAGER.fail(self._execution_device,exc)
                 self.connection_error = True
                 self._disconnect()
                 self.disconnected.emit(str(exc))
             if handle.action == 'CONNECT': self.connection_error = True
         finally:
+            ticket=getattr(handle,'device_ticket',None)
+            if ticket is not None:DEFAULT_MANAGER.withdraw(ticket)
             if runner_token is not None: CURRENT_OWNER.reset(runner_token)
             CURRENT_JOB.reset(token)
             if record_token is not None: CURRENT_RECORD.reset(record_token)

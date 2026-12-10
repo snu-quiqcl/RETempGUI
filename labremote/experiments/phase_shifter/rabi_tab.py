@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.configuration.experiment_settings import read as read_settings, save as save_settings
 from labremote.configuration.preset_paths import experiment_preset_path
 """Phase/time Rabi scan setup and live plots."""
@@ -16,6 +17,8 @@ from labremote.experiments.phase_shifter.calibration import CalibrationSelector
 class PhaseRabiTab(W.QWidget):
     def __init__(self,worker,parent=None):
         super().__init__(parent);self.worker=worker;self.runner=worker.phase_rabi_runner
+        from labremote.api.devices import device_api
+        self.api=device_api(worker)
         self.fields={};self.run_id=None;self.points=[];self.fits=[];self.phases=[];self.times=[]
         root=W.QVBoxLayout(self)
         root.addWidget(W.QLabel('위상별 Rabi · 위상 설정 → 안정화 → [냉각·초기화 → 가변 길이 MW 펄스 → 검출] 반복'))
@@ -55,7 +58,7 @@ class PhaseRabiTab(W.QWidget):
         self.folder_button=W.QPushButton('저장 폴더');folder_row.addWidget(self.folder_button);self.folder_button.clicked.connect(self.choose_folder)
         buttons=W.QHBoxLayout();right.addLayout(buttons)
         self.validate_button=W.QPushButton('시퀀스 검증');self.start_button=W.QPushButton('위상별 Rabi 시작');self.stop_button=W.QPushButton('중지 · 부분 저장')
-        for b,fn in [(self.validate_button,self.validate_sequence),(self.start_button,self.start),(self.stop_button,self.runner.cancel)]:buttons.addWidget(b);b.clicked.connect(fn)
+        for b,fn in [(self.validate_button,self.validate_sequence),(self.start_button,self.start),(self.stop_button,lambda:self.api._stop_task(self.runner))]:buttons.addWidget(b);b.clicked.connect(fn)
         self.status=W.QLabel('대기 중 · 실제 측정 없음');self.status.setWordWrap(True);right.addWidget(self.status)
         self.progress_bar=W.QProgressBar();right.addWidget(self.progress_bar)
         row=W.QHBoxLayout();right.addLayout(row);row.addWidget(W.QLabel('선택한 위상'))
@@ -65,7 +68,7 @@ class PhaseRabiTab(W.QWidget):
         from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
         self.figure=Figure(figsize=(9,7),constrained_layout=True);self.canvas=FigureCanvasQTAgg(self.figure);right.addWidget(self.canvas,1)
         worker.task_progress.connect(self.progress)
-        self.timer=QtCore.QTimer(self);self.timer.setInterval(400);self.timer.timeout.connect(self.controls);self.timer.start()
+        self.timer=ChangeRefresh(self);self.timer.setInterval(400);self.timer.timeout.connect(self.controls);self.timer.start()
         self.draw();self.controls()
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,scroll)
@@ -106,9 +109,9 @@ class PhaseRabiTab(W.QWidget):
         active=self.runner.running()
         busy=self.worker.has_requests() or self.worker.waveform_runner.running() or any(t.running() for t in self.worker._background_tasks)
         ready=self.worker.ps is not None and not self.worker.connection_error and not self.worker._closing
-        self.start_button.setEnabled(ready and not busy and not active and not error)
-        self.stop_button.setEnabled(active);self.settings_panel.setEnabled(not active);self.directory.setEnabled(not active);self.validate_button.setEnabled(not active)
-        self.folder_button.setEnabled(not active);self.result_button.setEnabled(not active)
+        self.start_button.setEnabled(ready and not error)
+        self.stop_button.setEnabled(active);self.settings_panel.setEnabled(True);self.directory.setEnabled(True);self.validate_button.setEnabled(True)
+        self.folder_button.setEnabled(True);self.result_button.setEnabled(True)
 
     def choose_folder(self):
         path=W.QFileDialog.getExistingDirectory(self,'결과 저장 폴더',self.directory.text())
@@ -148,7 +151,7 @@ class PhaseRabiTab(W.QWidget):
     def start(self):
         try:
             if not self.directory.text().strip():raise ValueError('결과 저장 폴더를 입력하세요.')
-            handle=self.runner.start(self.value(),directory=self.directory.text());self.run_id=handle.request_id
+            handle=self.api._start_task(self.runner,self.value(),directory=self.directory.text());self.run_id=handle.request_id
             self.points=[];self.fits=[];self.status.setText(str(handle.error) if handle.done.is_set() and handle.error else '측정 시작')
         except Exception as exc:self.status.setText(str(exc))
         self.controls()
@@ -204,4 +207,4 @@ class PhaseRabiTab(W.QWidget):
 
     def shutdown(self):
         self.timer.stop()
-        if self.runner.running():self.runner.cancel()
+        if self.runner.running():self.api._stop_task(self.runner)

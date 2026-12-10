@@ -1,3 +1,4 @@
+from labremote.runtime.errors import AcquisitionTimeout
 """Runs only inside the existing FPGA operation FIFO; no new connection."""
 import time
 import threading
@@ -32,13 +33,13 @@ def acquire(controller,settings,route,cancelled,on_rows,on_batch):
             deadline=time.monotonic()+settings['timeout_s'];received=0
             while True:
                 check()
-                if time.monotonic()>deadline:raise TimeoutError('Fluorescence batch timeout')
+                if time.monotonic()>deadline:raise AcquisitionTimeout('Fluorescence batch timeout')
                 state=device.sequencer_running_status()
                 if state not in ('running','stopped'):raise RuntimeError('Invalid sequencer status')
                 available=length()
                 while available:
                     check()
-                    if time.monotonic()>deadline:raise TimeoutError('Fluorescence FIFO timeout')
+                    if time.monotonic()>deadline:raise AcquisitionTimeout('Fluorescence FIFO timeout')
                     n=min(500,available);rows=read(n)
                     valid=all(all(type(v) is int and 0<=v<=65535 for v in row) and
                               row[0]==received+i and row[1]==timing_word and row[3]==tag

@@ -74,14 +74,66 @@ class TaskHandle(ExecutionHandle):
 
 
 class WorkflowTask:
+    independent_executions=True
+    def __init_subclass__(cls, **kwargs):
+        """Keep public runners as launchers; every start owns a fresh execution."""
+        super().__init_subclass__(**kwargs)
+        from functools import wraps
+        init = cls.__dict__.get('__init__')
+        if init is not None:
+            @wraps(init)
+            def constructed(self, *args, **kw):
+                init(self, *args, **kw)
+                self._construction = (args, kw)
+            cls.__init__ = constructed
+        start = cls.__dict__.get('start')
+        if start is not None:
+            @wraps(start)
+            def independent(self, *args, **kw):
+                if self._execution_instance or not self.independent_executions:
+                    return start(self, *args, **kw)
+                run = type(self)(*self._construction[0], **self._construction[1])
+                run._execution_instance = True
+                run._launcher = self
+                run.label = self.label
+                with _TASK_LOCK:
+                    previous = self._latest
+                    self._latest = run
+                    self._executions.add(run)
+                try:
+                    handle = start(run, *args, **kw)
+                except BaseException:
+                    with _TASK_LOCK:
+                        if self._latest is run:self._latest = previous
+                        self._executions.discard(run)
+                    raise
+                handle.execution = run
+                return handle
+            cls.start = independent
+
+    def __getattribute__(self, name):
+        if name in ('handle','thread','state','settings','group','participants','result','session','fpga_snapshot'):
+            data = object.__getattribute__(self, '__dict__')
+            latest = data.get('_latest')
+            if latest is not None and not data.get('_execution_instance', False):
+                return getattr(latest, name)
+        return object.__getattribute__(self, name)
+
     def __init__(self,worker,label):
+        import weakref
+        self._execution_instance=False;self._latest=None;self._executions=weakref.WeakSet()
         self.worker,self.label=worker,label
         self.handle=None;self.thread=None;self.state={};self.state_lock=threading.RLock()
         self.participants=();self.group=None
 
-    def running(self):return self.thread is not None and self.thread.is_alive()
+    def running(self):
+        if not self._execution_instance:
+            with _TASK_LOCK:return any(run.running() for run in tuple(self._executions))
+        return self.thread is not None and self.thread.is_alive()
 
     def launch(self,callback,participants,settings,parent=None):
+        # Direct WorkflowTask users are already individual executions.
+        self._execution_instance=True
         with _TASK_LOCK:
             group=WorkflowGroup(stop=parent.stop if parent is not None else None)
             if parent is not None:group.owner=parent.owner;group.owns_execution=False
@@ -93,12 +145,6 @@ class WorkflowTask:
             error=None
             if self.running():error=RuntimeError(self.label+' is already running or stopping')
             elif any(w._closing or w.ps is None or w.connection_error for w in participants):error=ConnectionError('Connect all participating devices first')
-            elif self.label in ('MOTOR_SCAN','DECAY_SCAN') and conflicting_scan(participants):error=RuntimeError('A participating device already belongs to a scan')
-            if error is None:
-                try:
-                    for w in participants:
-                        if hasattr(w,'reserve_fpga'):w.reserve_fpga(group.owner)
-                except Exception as exc:error=exc
             if parent is not None:parent.add(handle)
             if error is not None:
                 if group.owns_execution:group.owner.release()
@@ -108,7 +154,8 @@ class WorkflowTask:
             self.handle,self.group,self.participants=handle,group,tuple(participants)
             for name in ('cleanup_group','fpga_cleanup_group'):
                 cleanup=getattr(self,name,None)
-                if cleanup is not None:cleanup.owner=group.owner;cleanup.owns_execution=False
+                if cleanup is not None:
+                    cleanup.owner=group.owner;cleanup.owns_execution=False;cleanup.critical_cleanup=True
             self.child_failed=False;self.settings=deepcopy(settings);self.state={'run_id':handle.request_id}
             if self.label in ('MOTOR_SCAN','DECAY_SCAN'):self.state['scan']=settings['scan']
             for w in participants:w._background_tasks.add(self)
@@ -125,6 +172,19 @@ class WorkflowTask:
             with execution_scope(self.group.owner):self._run_owned(callback,handle)
         finally:
             if self.group.owns_execution:self.group.owner.release()
+            with _TASK_LOCK:
+                for worker in self.participants:worker._background_tasks.discard(self)
+            self.worker.task_changed.emit(self.label,handle)
+
+    def execution(self,request_id=None,**settings):
+        """Find a run without sharing its mutable execution state with another run."""
+        with _TASK_LOCK:
+            runs=tuple(self._executions) if not self._execution_instance else (self,)
+        if self._latest is not None:runs=(*runs,self._latest)
+        matches=[r for r in runs if r.handle is not None and
+                 (request_id is None or r.handle.request_id==request_id) and
+                 all(r.settings.get('settings',r.settings).get(k)==v for k,v in settings.items())]
+        return next((r for r in reversed(matches) if not r.handle.done.is_set()),matches[-1] if matches else None)
 
     def _run_owned(self,callback,handle):
         error=None;value=None;record=None
@@ -136,6 +196,9 @@ class WorkflowTask:
         except Exception as exc:
             error=exc;self.group.stop.set()
         finally:
+            launcher=getattr(self,'_launcher',None)
+            if launcher is not None and hasattr(self,'results'):
+                with _TASK_LOCK:launcher.results.update(self.results)
             if record is not None:
                 try:record.finish(value=value,error=error)
                 except Exception as exc:self.worker.failure.emit('LOG',str(exc))
@@ -164,7 +227,13 @@ class WorkflowTask:
         with self.state_lock:self.state.update(changes);snapshot=deepcopy(self.state)
         self.worker.task_progress.emit(self.label,snapshot)
 
-    def cancel(self):
+    def cancel(self,group=None):
+        if not self._execution_instance:
+            with _TASK_LOCK:
+                runs=tuple(self._executions) if group is not None else ((self._latest,) if self._latest else ())
+            for run in runs:
+                if group is None or run.group is not None and run.group.owner is group.owner:run.cancel()
+            return self.handle
         if self.handle is not None:self.handle.request_cancel()
         return self.handle
 

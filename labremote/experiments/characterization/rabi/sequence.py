@@ -2,7 +2,7 @@
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram, reg
 from labremote.devices.fpga.auxiliary import set_level
 
-def setup_rabi_program(qubit_control_index, config, hd):
+def setup_rabi_program(qubit_control_index, config, hd, *, sweep=False):
     T_cool = config['T_cool']
     T_cool_repeat = config['T_cool_repeat']
     WAIT_AOM = config['WAIT_AOM']
@@ -19,7 +19,7 @@ def setup_rabi_program(qubit_control_index, config, hd):
     MAX_REG = 32
     dual = config.get('detector_count',1)==2
     MAX_DATA = N_average * (2 if dual else 1)
-    if MAX_DATA > MAX_DATA_MEMORY:raise ValueError('Rabi batch exceeds FPGA data memory')
+    if not sweep and MAX_DATA > MAX_DATA_MEMORY:raise ValueError('Rabi batch exceeds FPGA data memory')
     temp_R = reg[0]
     memory_pointer_R = reg[1]
     AOM_cooling_R = reg[2]
@@ -36,14 +36,17 @@ def setup_rabi_program(qubit_control_index, config, hd):
     s.set_output_port(hd.MW_port, [(MW_12G, 0)])
     set_level(s, config['roles'].get('AUX'), 1)
     s.set_output_port(hd.external_control_port, [(EOM_14G_1, 1), (EOM_14G_2, 1), (AOM, 1)], 'laser setup')
-    s.load_immediate(temp_R, 0)
-    s.load_immediate(memory_pointer_R, 0)
-    s.load_immediate(temp_R, 0)
-    s.load_immediate(memory_pointer_R, 0)
-    s.load_immediate(qubit_control_time_R, qubit_control_index)
-    s.memory_initialization = s.store_word_to_memory(memory_pointer_R, temp_R)
-    s.add(memory_pointer_R, memory_pointer_R, 1)
-    s.branch_if_less_than('memory_initialization', memory_pointer_R, MAX_DATA)
+    if sweep:
+        s.load_immediate(qubit_control_time_R,0)
+    else:
+        s.load_immediate(temp_R, 0)
+        s.load_immediate(memory_pointer_R, 0)
+        s.load_immediate(temp_R, 0)
+        s.load_immediate(memory_pointer_R, 0)
+        s.load_immediate(qubit_control_time_R, qubit_control_index)
+        s.memory_initialization = s.store_word_to_memory(memory_pointer_R, temp_R)
+        s.add(memory_pointer_R, memory_pointer_R, 1)
+        s.branch_if_less_than('memory_initialization', memory_pointer_R, MAX_DATA)
     s.load_immediate(run_counter_R, 0, 'reg[0] will be used for run number')
     s.load_immediate(memory_pointer_R, 0)
     s.trial = s.load_immediate(count_microwave_R, 0, 'reg[0] will be used for run number')
@@ -74,6 +77,17 @@ def setup_rabi_program(qubit_control_index, config, hd):
     s.read_counter(count_measured_PMT_R, hd.PMT_counter_result)
     if dual:s.read_counter(count_measured_PMT2_R,hd.PMT2_counter_result)
     s.set_output_port(hd.external_control_port, [(EOM_14G_1, 1), (EOM_14G_2, 1), (AOM, 1)], 'Start Detection')
+    if sweep:
+        # One paired row per shot. Point identity is explicit even on partial reads.
+        if dual:s.write_to_fifo(qubit_control_time_R,count_measured_PMT_R,count_measured_PMT2_R,13)
+        else:s.write_to_fifo(run_counter_R,qubit_control_time_R,count_measured_PMT_R,12)
+        s.add(run_counter_R,run_counter_R,1)
+        s.branch_if_less_than('trial',run_counter_R,N_average)
+        s.load_immediate(run_counter_R,0)
+        s.add(qubit_control_time_R,qubit_control_time_R,1)
+        s.branch_if_less_than('trial',qubit_control_time_R,config['N_qubit_control'])
+        s.stop()
+        return s
     s.store_data = s.store_word_to_memory(memory_pointer_R, count_measured_PMT_R, 'store count')
     s.add(memory_pointer_R, memory_pointer_R, 1, 'go to next frame')
     if dual:
@@ -95,3 +109,7 @@ def setup_rabi_program(qubit_control_index, config, hd):
     s.branch_if_less_than('transfer_repeat', memory_pointer_R, MAX_DATA)
     s.stop()
     return s
+
+
+def build_sweep_program(config,hd):
+    return setup_rabi_program(0,config,hd,sweep=True)

@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 """MDT PID controls. The runner uses the same API as workflow files."""
 import time
 from collections import deque
@@ -19,7 +20,7 @@ class PIDTab(QtWidgets.QWidget):
         self.use_fit=QtWidgets.QCheckBox('Use sech² spectral fit');root.addWidget(self.use_fit)
         toggle=QtWidgets.QCheckBox('Show PID limits / signal conditions');root.addWidget(toggle)
         advanced=QtWidgets.QWidget();limits=QtWidgets.QGridLayout(advanced);root.addWidget(advanced);advanced.hide();toggle.toggled.connect(advanced.setVisible)
-        settings=[('min_v','Minimum voltage (V)',0,150),('max_v','Maximum voltage (V)',0,150),('max_step_v','Maximum step (V)',.000001,150),('max_slew_v_per_s','Maximum slew (V/s)',.000001,150),('capture_ghz','Capture range (GHz)',.000001,1e6),('deadband_ghz','Deadband (GHz)',.000001,1e6),('min_peak_dbm','Minimum peak (dBm)',-150,50),('minimum_snr_db','Minimum SNR (dB)',0,100),('derivative_filter_s','Derivative filter (s)',.001,1000),('max_gap_s','Maximum valid-trace gap (s)',.001,3600),('lease_s','GUI heartbeat timeout (s)',2,120)]
+        settings=[('min_v','Minimum voltage (V)',0,150),('max_v','Maximum voltage (V)',0,150),('max_step_v','Maximum step (V)',.000001,150),('max_slew_v_per_s','Maximum slew (V/s)',.000001,150),('capture_ghz','Capture range (GHz)',.000001,1e6),('deadband_ghz','Deadband (GHz)',.000001,1e6),('min_peak_dbm','Minimum peak (dBm)',-150,50),('minimum_snr_db','Minimum SNR (dB)',0,100),('derivative_filter_s','Derivative filter (s)',.001,1000),('max_gap_s','Maximum valid-trace gap (s)',.001,3600)]
         for row,(key,title,lo,hi) in enumerate(settings):self.add_number(limits,row,key,title,lo,hi,6,defaults[key])
         self.polarity=QtWidgets.QComboBox();self.polarity.addItem('+1',1);self.polarity.addItem('-1',-1)
         limits.addWidget(QtWidgets.QLabel('Polarity'),len(settings),0);limits.addWidget(self.polarity,len(settings),1)
@@ -49,14 +50,13 @@ class PIDTab(QtWidgets.QWidget):
         self.voltage_axis.grid(True,alpha=.25);self.voltage_axis.legend([self.voltage_line,self.frequency_line,self.fitted_frequency_line,self.raw_average_line,self.moving_average_line],['Voltage (V)','Raw peak','Fitted peak','Completed batch mean','Moving mean'],loc='lower left',bbox_to_anchor=(0,1.02),ncol=3)
         self.figure.subplots_adjust(left=.12,right=.8,bottom=.2,top=.82)
         worker.task_progress.connect(self.progress);worker.task_changed.connect(lambda *_:self.controls())
-        self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(1000);self.tick()
+        self.timer=ChangeRefresh(self);self.timer.timeout.connect(self.tick);self.timer.start(1000);self.tick()
 
     def add_number(self,form,row,key,title,lo,hi,dec,value):
         editor=QtWidgets.QDoubleSpinBox();editor.setRange(lo,hi);editor.setDecimals(dec);editor.setValue(value)
         form.addWidget(QtWidgets.QLabel(title),row,0);form.addWidget(editor,row,1);self.fields[key]=editor
 
     def tick(self):
-        self.worker.ui_heartbeat=time.monotonic()
         if not self.worker.pid_runner.running():
             selected=self.osa.currentText();names=[bridge.worker.name for family,bridge in self.bindings().values() if family=='osa']
             if names!=[self.osa.itemText(i) for i in range(self.osa.count())]:
@@ -65,10 +65,10 @@ class PIDTab(QtWidgets.QWidget):
 
     def controls(self):
         running=self.worker.pid_runner.running()
-        self.start_btn.setEnabled(self.worker.ps is not None and bool(self.osa.count()) and not running)
+        self.start_btn.setEnabled(self.worker.ps is not None and bool(self.osa.count()))
         self.stop_btn.setEnabled(running);self.update_btn.setEnabled(True)
-        for key,field in self.fields.items():field.setEnabled(not running or key in ('target_thz','kp_v_per_ghz','ki_v_per_ghz_s','kd_v_s_per_ghz'))
-        for field in (self.osa,self.axis,self.polarity,self.use_fit):field.setEnabled(not running)
+        for key,field in self.fields.items():field.setEnabled(True)
+        for field in (self.osa,self.axis,self.polarity,self.use_fit):field.setEnabled(True)
 
     def start(self):
         try:

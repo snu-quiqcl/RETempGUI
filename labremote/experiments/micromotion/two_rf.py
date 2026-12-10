@@ -100,9 +100,7 @@ class TwoRFRunner(MicromotionRunner):
         handle = SG384API(self.rf, channel=port, group=group).set_power(value, unit='Vpp')
         try:
             while not handle.done.wait(.1):
-                if self.session and self.dac.control_token and time.monotonic()-self.renewed>=3:
-                    self._dac_call('RF_RAMP_RENEW',lambda w:w.raw_device.renew_control(self.session['token']),cleanup=cleanup)
-                    self.renewed=time.monotonic()
+                if not cleanup:self.check()
             return self.call(handle)
         except Exception:
             handle.request_cancel()
@@ -115,6 +113,7 @@ class TwoRFRunner(MicromotionRunner):
         group = WorkflowGroup()
         group.owner = self.group.owner
         group.owns_execution = False
+        group.critical_cleanup = True
         return group
 
     def check(self):
@@ -127,8 +126,6 @@ class TwoRFRunner(MicromotionRunner):
         return super()._dac_call(label, callback, cleanup)
 
     def _recover_dac(self, worker):
-        self.session['token'] = worker.raw_device.acquire_control(worker.configuration_id)
-        worker.control_token = self.session['token']
         self._finish_dac(worker, restore=True)
 
     def _scan(self, c, stage, folder, report, checkpoint):
@@ -182,7 +179,7 @@ class TwoRFRunner(MicromotionRunner):
         try:
             checkpoint('Preflight')
             report['initial_rf'] = self._rf_snapshot()
-            self._dac_call('RESERVE', self._begin_dac)
+            self._dac_call('SNAPSHOT', self._begin_dac)
             report['dac_initial'] = self.session['baseline']
             report['dac_configuration'] = self.session['configuration']
             for stage in ('high', 'low'):
@@ -225,8 +222,8 @@ class TwoRFRunner(MicromotionRunner):
                 if changed_rf and not retain:
                     try:self._rf_set(report['initial_rf'], cleanup=True)
                     except Exception as exc:cleanup_errors.append('RF restore: ' + str(exc))
-                if self.session:
-                    try:self._dac_call('RESTORE_RELEASE', lambda w:self._finish_dac(w, restore=not retain), cleanup=True)
+                if self.session and self.session['changed']:
+                    try:self._dac_call('RESTORE', lambda w:self._finish_dac(w, restore=not retain), cleanup=True)
                     except Exception as exc:
                         cleanup_errors.append('DAC restore/release: ' + str(exc))
                         if retain:

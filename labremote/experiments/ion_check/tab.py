@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.devices.fpga.mapping import settings_path
 from labremote.devices.fpga.mapping import bound_methods
 from pathlib import Path
@@ -69,7 +70,7 @@ class IonCheckTab(QtWidgets.QWidget):
         try:self.populate(config.load())
         except Exception as exc:self.populate(config.defaults());self.status.setText('설정 파일 확인: '+str(exc))
         worker.task_progress.connect(self.progress)
-        self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.controls);self.timer.start(200)
+        self.timer=ChangeRefresh(self);self.timer.timeout.connect(self.controls);self.timer.start(200)
         self.draw();self.controls()
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,left_scroll)
@@ -114,7 +115,6 @@ class IonCheckTab(QtWidgets.QWidget):
 
     def start(self,mode):
         try:
-            if self.external_busy():raise RuntimeError('Workflow / Queue 실행을 먼저 종료하세요.')
             guard=getattr(self.host,'_assert_workflow_ready',None)
             if guard is not None:guard()
             if not self.directory.text().strip():raise ValueError('저장 폴더를 선택하세요.')
@@ -127,7 +127,7 @@ class IonCheckTab(QtWidgets.QWidget):
         self.controls()
 
     def stop(self):
-        self.worker.ion_check_runner.cancel();self.status.setText('중단 중 · 출력 정리 완료를 기다립니다.')
+        self.api._stop_task(self.worker.ion_check_runner);self.status.setText('중단 중 · 출력 정리 완료를 기다립니다.')
 
     def progress(self,label,state):
         if label!='ION_CHECK':return
@@ -179,9 +179,9 @@ class IonCheckTab(QtWidgets.QWidget):
     def controls(self):
         worker=self.worker;running=self.still_running()
         busy=worker.has_requests() or worker.waveform_runner.running() or any(t.running() for t in worker._background_tasks)
-        ready=worker.ps is not None and not worker.connection_error and not getattr(worker,'_closing',False) and not busy and not self.external_busy()
+        ready=worker.ps is not None and not worker.connection_error and not getattr(worker,'_closing',False)
         self.once_button.setEnabled(ready);self.test_button.setEnabled(ready);self.stop_button.setEnabled(running)
-        self.settings_panel.setEnabled(not running)
+        self.settings_panel.setEnabled(True)
 
     def still_running(self):return self.worker.ion_check_runner.running()
-    def shutdown(self):self.timer.stop();self.worker.ion_check_runner.cancel()
+    def shutdown(self):self.timer.stop();self.api._stop_task(self.worker.ion_check_runner)

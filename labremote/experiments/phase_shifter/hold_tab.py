@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.configuration.experiment_settings import read as read_settings, save as save_settings
 from labremote.configuration.preset_paths import experiment_preset_path
 from labremote.devices.fpga.mapping import bound_methods
@@ -87,7 +88,7 @@ class PhaseHoldTab(QtWidgets.QWidget):
         if hasattr(worker, 'handle_changed'):
             worker.handle_changed.connect(self.other_command)
         worker.task_progress.connect(self.experiment_progress)
-        self.timer = QtCore.QTimer(self)
+        self.timer = ChangeRefresh(self)
         self.timer.setInterval(150)
         self.timer.timeout.connect(self.controls)
         self.timer.start()
@@ -151,11 +152,11 @@ class PhaseHoldTab(QtWidgets.QWidget):
         ready = self.worker.ps is not None and not self.worker.connection_error and not self.worker._closing
         locked = self.pending is not None or hold.busy(self.worker) or self.worker.has_requests()
         self.readiness.setText(error or ('FPGA 연결 필요' if not ready else 'FPGA 작업 중' if locked else '적용 준비 완료'))
-        self.apply_button.setEnabled(ready and not error and not locked)
-        self.zero_button.setEnabled(ready and not zero_error and not locked)
-        self.calibration.setEnabled(not locked)
-        self.mapping_group.setEnabled(not locked)
-        self.angle.setEnabled(not locked)
+        self.apply_button.setEnabled(ready and not error)
+        self.zero_button.setEnabled(ready and not zero_error)
+        self.calibration.setEnabled(True)
+        self.mapping_group.setEnabled(True)
+        self.angle.setEnabled(True)
 
     def send(self, angle):
         try:

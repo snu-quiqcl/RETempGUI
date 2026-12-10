@@ -2,6 +2,7 @@ from labremote.ui.responsive import ScrollTabs
 """Group/workflow dashboard fed only by Queue manifests and saved result files."""
 from copy import deepcopy
 import json
+from pathlib import Path
 import numpy as np
 from labremote.runtime.monitor_config import is_ent
 from PyQt5 import QtCore,QtWidgets
@@ -15,7 +16,10 @@ class SnapshotReader(QtCore.QThread):
     failed=QtCore.pyqtSignal(str)
     def __init__(self,store,state,parent=None):super().__init__(parent);self.store=store;self.state=state
     def run(self):
-        try:self.loaded.emit(self.store.snapshot(self.state))
+        try:
+            snapshot=self.store.snapshot(self.state)
+            self.watch_paths=[str(p) for p in (*self.store.directories,*self.store.cache) if Path(p).exists()]
+            self.loaded.emit(snapshot)
         except Exception as exc:self.failed.emit(str(exc))
 
 
@@ -181,7 +185,18 @@ class GroupDashboard(QtWidgets.QWidget):
         self.details=QtWidgets.QPlainTextEdit();self.details.setReadOnly(True);self.details.setMaximumHeight(120);self.body.addWidget(self.details);self.table.itemSelectionChanged.connect(self.show_details)
         self.table.setMaximumHeight(210);self.details.setMaximumHeight(85)
         self.warning=QtWidgets.QLabel();self.warning.setWordWrap(True);root.addWidget(self.warning)
-        self.timer=QtCore.QTimer(self);self.timer.setInterval(1200);self.timer.timeout.connect(self.poll);self.timer.start()
+        self.timer=QtCore.QTimer(self);self.timer.setSingleShot(True);self.timer.setInterval(1200);self.timer.timeout.connect(self.poll)
+        self.watcher=QtCore.QFileSystemWatcher(self)
+        self.watcher.fileChanged.connect(self.files_changed);self.watcher.directoryChanged.connect(self.files_changed)
+        self.dirty=False
+
+    def files_changed(self,*args):
+        self.dirty=True
+        if self.isVisible() and not self.timer.isActive():self.timer.start()
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        if self.dirty:self.timer.start(0)
 
     def accept(self,state):
         if self.closed:return
@@ -194,7 +209,8 @@ class GroupDashboard(QtWidgets.QWidget):
 
     def poll(self):
         if not self.isVisible():return
-        if self.state and self.state['status'] in ('running','paused') and not self.pending:
+        if self.state and self.dirty and not self.pending:
+            self.dirty=False
             self.pending=(self.generation,self.state);self.launch()
 
     def launch(self):
@@ -206,6 +222,11 @@ class GroupDashboard(QtWidgets.QWidget):
         self.reader.failed.connect(self.warning.setText);self.reader.finished.connect(lambda:self.reader_finished(reader));self.reader.start()
 
     def reader_finished(self,reader):
+        if not self.closed:
+            current=set(self.watcher.directories()+self.watcher.files())
+            target=set(getattr(reader,'watch_paths',()))
+            if current-target:self.watcher.removePaths(sorted(current-target))
+            if target-current:self.watcher.addPaths(sorted(target-current))
         if self.reader is reader:self.reader=None
         reader.deleteLater();self.launch()
 
@@ -298,7 +319,10 @@ class GroupDashboard(QtWidgets.QWidget):
         self.details.setPlainText(json.dumps(self.group['steps'][i],ensure_ascii=False,indent=2)[:30000] if hasattr(self,'group') and 0<=i<len(self.group['steps']) else '')
 
     def still_running(self):return self.reader is not None and self.reader.isRunning()
-    def shutdown(self):self.closed=True;self.pending=None;self.timer.stop()
+    def shutdown(self):
+        self.closed=True;self.pending=None;self.timer.stop()
+        paths=self.watcher.directories()+self.watcher.files()
+        if paths:self.watcher.removePaths(paths)
     def closeEvent(self,event):
         self.shutdown()
         if self.reader:self.reader.wait()

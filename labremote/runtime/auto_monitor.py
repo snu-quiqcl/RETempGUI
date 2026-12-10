@@ -1,4 +1,4 @@
-"""Best-effort UI polling: one read per endpoint, no parameter backlog."""
+"""Backend monitoring: one read per endpoint, no GUI polling or parameter backlog."""
 from contextlib import contextmanager
 import threading
 import time
@@ -24,7 +24,10 @@ class AutoMonitor:
         self.next_at = {}
         self.blocked = set()
         self.failed_workers = weakref.WeakSet()
-        self.timer = None
+        self.next_check = weakref.WeakKeyDictionary()
+        self.periodic = weakref.WeakKeyDictionary()
+        self.thread = None
+        self.wake = threading.Event()
 
     def register(self, worker):
         with self.lock: self.workers.add(worker)
@@ -33,17 +36,31 @@ class AutoMonitor:
         with self.lock:
             if worker._closing or worker.connection_error or getattr(worker, "io_fault", False) or worker.ps is None: return
             if endpoint(worker) in self.blocked or worker in self.failed_workers: return
-            self.pending[worker] = read  # Coalesce repeated timer ticks, never append reads.
-        self._ensure_timer()
+            self.pending[worker] = read
+        self._ensure_loop()
 
-    def _ensure_timer(self):
-        from PyQt5 import QtCore
-        app = QtCore.QCoreApplication.instance()
-        if self.timer is None and app and QtCore.QThread.currentThread() == app.thread():
-            self.timer = QtCore.QTimer(app)
-            self.timer.setInterval(200)
-            self.timer.timeout.connect(self.tick)
-            self.timer.start()
+    def subscribe(self,worker,read,interval_s):
+        with self.lock:self.periodic[worker]=(read,float(interval_s),0.)
+        self._ensure_loop()
+
+    def _ensure_loop(self):
+        with self.lock:
+            if self.thread is None:
+                self.thread=threading.Thread(target=self._loop,name='device-auto-monitor',daemon=True)
+                self.thread.start()
+            self.wake.set()
+
+    def _loop(self):
+        while True:
+            with self.lock:
+                if not self.pending and not self.active and not self.periodic:
+                    self.thread=None
+                    return
+            try:self.tick()
+            except Exception:
+                import logging
+                logging.exception('Automatic monitor dispatch failed')
+            self.wake.wait(.2);self.wake.clear()
 
     @contextmanager
     def workflow(self):
@@ -58,6 +75,8 @@ class AutoMonitor:
             self.blocked.add(key)
             for candidate in list(self.pending):
                 if endpoint(candidate) == key: self.pending.pop(candidate, None)
+            for candidate in list(self.periodic):
+                if endpoint(candidate)==key:self.periodic.pop(candidate,None)
 
     def reconnected(self, worker):
         with self.lock:
@@ -81,6 +100,12 @@ class AutoMonitor:
 
     def tick(self):
         with self.lock:
+            for worker,(read,period,due) in list(self.periodic.items()):
+                if not self.permitted(worker) or worker in self.failed_workers:
+                    self.periodic.pop(worker,None)
+                elif self.clock()>=due and endpoint(worker) not in self.active:
+                    self.pending[worker]=read
+                    self.periodic[worker]=(read,period,self.clock()+period)
             for key, (ref, handle) in list(self.active.items()):
                 if not handle.done.is_set(): continue
                 del self.active[key]
@@ -90,14 +115,16 @@ class AutoMonitor:
                     if isinstance(handle.error, TimeoutError) or 'Server did not reply before timeout' in str(handle.error):
                         if not getattr(handle, 'auto_monitor_timeout_latched', False): self.timed_out(worker)
                     else:
-                        self.failed_workers.add(worker)
-                        self.pending.pop(worker, None)
+                        from .errors import OperationCancelled
+                        if not isinstance(handle.error,OperationCancelled):
+                            self.failed_workers.add(worker)
+                            self.pending.pop(worker, None)
             for worker in list(self.pending):
                 key = endpoint(worker)
                 if worker._closing or worker.connection_error or getattr(worker, "io_fault", False) or worker.ps is None or key in self.blocked:
                     self.pending.pop(worker, None)
                     continue
-                if key in self.active or self.clock() < self.next_at.get(key, 0): continue
+                if key in self.active or self.clock() < max(self.next_at.get(key, 0),self.next_check.get(worker,0)): continue
                 if self.foreground_busy(worker): continue
                 read = self.pending[worker]
                 try:
@@ -117,9 +144,10 @@ class AutoMonitor:
                     continue
                 # Round-robin between devices on the same server.
                 self.pending.pop(worker, None)
+                if read is None:self.pending[worker]=None
                 if handles:
-                    if read is None: self.pending[worker] = None
                     self.active[key] = (weakref.ref(worker), handles[0])
+                else:self.next_check[worker]=self.clock()+1.
 
 
 AUTO_MONITOR = AutoMonitor()

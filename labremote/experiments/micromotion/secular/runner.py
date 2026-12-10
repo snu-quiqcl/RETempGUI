@@ -50,12 +50,14 @@ class SecularRunner(WorkflowTask):
         handle=DeviceAPI(self.worker,group=self.group)._submit('SECULAR_'+mode.upper(),
             lambda w:execute(w.raw_device.controller,c,frequency,Cancellation(),mode,attempts,target,timeout,rows))
         # Cancellation is observed inside acquisition. Wait for STOP/cleanup before releasing resources.
-        return self.call(handle)
+        result=self.call(handle)
+        self._point_elapsed+=max(0.,handle.finished_at-handle.started_at)
+        return result
 
     def _point(self,c,frequency,raw,point,checkpoint):
-        deadline=time.monotonic()+c['point_timeout_s']
+        self._point_elapsed=0.
         def remaining():
-            self.check();value=deadline-time.monotonic()
+            self.check();value=c['point_timeout_s']-self._point_elapsed
             if value<=0:raise RuntimeError('Point timeout before target events were reached')
             return value
         point['rates']=[]

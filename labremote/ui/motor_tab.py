@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import OnConnected, ChangeRefresh
 """Twelve motor rows, one InstrumentServer endpoint; common device APIs."""
 from PyQt5 import QtCore,QtWidgets
 from labremote.ui.input_restore import bind_restore
@@ -56,14 +57,14 @@ class MotorRow(QtCore.QObject):
         self.worker.handle_changed.connect(self.on_handle);self.worker.failure.connect(self.on_failure)
         self.worker.identity_warning.connect(self.on_identity_warning)
         self.worker.snapshot.connect(self.snapshot)
-        self.timer=QtCore.QTimer(self);self.timer.setInterval(60000);self.timer.timeout.connect(self.monitor);self.timer.start()
+        self.timer=OnConnected(self);self.timer.setInterval(60000);self.timer.timeout.connect(self.monitor);self.timer.start()
         self.worker.start();self.controls()
     def controls(self):
         for button in self.buttons:button.setEnabled(self.connected)
-        self.target.setEnabled(not self.connected and not self.worker.has_requests())
+        self.target.setEnabled(not self.connected)
         busy=self.worker.has_requests() or any(t.running() for t in self.worker._background_tasks)
-        self.backlash_read.setEnabled(self.connected and not busy)
-        self.backlash_apply.setEnabled(self.connected and not busy)
+        self.backlash_read.setEnabled(self.connected)
+        self.backlash_apply.setEnabled(self.connected)
         self.indicator.setStyleSheet('color: '+('#23a55a' if self.connected else '#999')+';')
         self.indicator.setToolTip(self.status.text())
         self.tab.controls()

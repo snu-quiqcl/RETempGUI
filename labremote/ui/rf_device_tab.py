@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import OnConnected, ChangeRefresh
 from labremote.ui.responsive import FlowLayout
 """RF instrument panels using one common API and library-driven readouts."""
 from PyQt5 import QtCore, QtWidgets
@@ -157,7 +158,7 @@ class RFDeviceTab(QtWidgets.QWidget):
         self.worker.completed.connect(self._completed)
         self.worker.handle_changed.connect(lambda _:self._controls())
         self.worker.busy_changed.connect(lambda _:self._controls())
-        self.timer=QtCore.QTimer(self);self.timer.setInterval(60000);self.timer.timeout.connect(self._poll);self.timer.start()
+        self.timer=OnConnected(self);self.timer.setInterval(60000);self.timer.timeout.connect(self._poll);self.timer.start()
         self._bind_input_restore()
         self._controls();self.worker.start()
 
@@ -320,9 +321,9 @@ class RFDeviceTab(QtWidgets.QWidget):
 
     def _controls(self):
         reserved=getattr(self.worker,'_scan_owner',None) is not None
-        busy=self.worker.has_requests() or reserved;ready=self.connected and not busy
-        self.connect_button.setEnabled(not self.connected and not busy)
-        self.disconnect_button.setEnabled(self.connected and not reserved)
+        busy=self.worker.has_requests();ready=self.connected
+        self.connect_button.setEnabled(not self.connected)
+        self.disconnect_button.setEnabled(self.connected)
         self.refresh_button.setEnabled(ready);self.cancel_button.setEnabled(busy)
         for button in self.write_buttons+self.read_buttons:button.setEnabled(ready)
         if self.family=='dds4':

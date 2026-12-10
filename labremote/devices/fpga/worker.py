@@ -51,28 +51,9 @@ class FPGAWorker(AcquisitionWorker):
         self.spam_scan_runner=SpamScanRunner(self)
 
     def reserve_fpga(self, owner):
-        with self._lock:
-            if self._disconnecting or self._closing or self.ps is None or self.connection_error:
-                raise ConnectionError('FPGA is not connected: '+self.name)
-            if self._fpga_owner is owner:return
-            if self._fpga_owner is not None or self.has_foreground_requests():
-                raise RuntimeError('FPGA is occupied: '+self.name)
-            self._fpga_owner=owner
-            reads=[h for h in [self._active,*self._pending]
-                   if h is not None and not h.done.is_set() and getattr(h,'automatic_monitor',False)]
-        owner.remember(self)
-        # Reserve before draining: a new UI poll cannot slip into the gap.
-        # Wait outside the worker lock so the serial FIFO can finish its read.
-        try:
-            for handle in reads:
-                try:handle.wait()
-                except Exception as exc:raise ConnectionError('FPGA status refresh failed before experiment: '+str(exc)) from exc
-            with self._lock:
-                if self._disconnecting or self._closing or self.ps is None or self.connection_error:
-                    raise ConnectionError('FPGA connection unavailable after status refresh: '+self.name)
-        except BaseException:
-            self.release_fpga(owner)
-            raise
+        # Compatibility entry point: a workflow no longer reserves this device.
+        if self._disconnecting or self._closing or self.ps is None or self.connection_error:
+            raise ConnectionError('FPGA is not connected: '+self.name)
 
     def release_fpga(self, owner):
         with self._lock:
@@ -83,13 +64,6 @@ class FPGAWorker(AcquisitionWorker):
         from labremote.runtime.errors import OperationCancelled
         with self._lock:
             owner=getattr(handle.group,'owner',None)
-            if self._fpga_owner is not None and owner is not self._fpga_owner and handle.action != 'DISCONNECT':
-                if getattr(handle,'automatic_monitor',False):
-                    # Best-effort UI read; never inject it into an owned experiment.
-                    self._monitor_pending.discard(handle.monitor_key)
-                    handle.finish();return handle
-                handle.finish(RuntimeError('FPGA is occupied: '+self.name))
-                return handle
             if self._disconnecting and handle.action not in ('DISCONNECT',):
                 # Cleanup emitted by a cancelled runner must still be admitted.
                 cleanup_groups = [getattr(t, attr, None) for t in self._background_tasks for attr in ('cleanup_group', 'fpga_cleanup_group')]
@@ -105,19 +79,7 @@ class FPGAWorker(AcquisitionWorker):
     def execute(self, handle):
         from .mapping import scope
         with scope(*handle.fpga_mapping):
-            result = super().execute(handle)
-            import serial
-            error = handle.error
-            seen = set()
-            while error is not None and id(error) not in seen:
-                seen.add(id(error))
-                if isinstance(error, serial.SerialException):
-                    self.connection_error = True
-                    self._disconnect()
-                    self.disconnected.emit('USB/serial disconnected; sequencer STOP and output cleanup unconfirmed')
-                    break
-                error = error.__cause__ or error.__context__
-            return result
+            return super().execute(handle)
 
     def update_profile(self, profile):
         from .mapping import save_profile

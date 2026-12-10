@@ -30,9 +30,6 @@ class PhaseShifterRunner(WorkflowTask):
             from labremote.experiments.phase_shifter.halfpi import apply
             plan=[apply(p,c['halfpi_calibration']) for p in plan]
         with _TASK_LOCK:
-            if (self.worker.waveform_runner.running() or self.worker.has_requests() or
-                    any(task.running() for task in self.worker._background_tasks)):
-                raise RuntimeError('다른 FPGA 작업이 끝난 뒤 실행하세요.')
             return self.launch(self._execute, (self.worker,),
                 dict(settings=c, directory=str(tab_data_directory(directory, 'phase_shifter')),
                      scan_points=plan, skipped_angles=skipped, codes=[point['code'] for point in plan]),parent=parent)

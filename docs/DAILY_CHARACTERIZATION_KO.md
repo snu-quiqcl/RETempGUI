@@ -99,13 +99,13 @@ EA Rabi / EC Rabi 탭은 측정 조건과 FPGA 역할 매핑, Run/Stop, 결과 �
 - EA 기본 매핑: PMTFA, AOMA, MW_A, EOM_7GA1, EOM_7GA2, EOM_2GA
 - EC 기본 매핑: PMTFC, AOMC, MW_C, EOM_7GC1, EOM_7GC2, EOM_2GC
 
-냉각 시간·반복, AOM wait, 초기화·검출 시간, microwave pulse step, pulse points, shots, threshold, 점당 timeout은 각 탭에서 설정합니다. 기본값은 10 us 간격, 0부터 10개 시간점, 점당 500 shots, threshold 2입니다. GUI 시간은 us이며 JSON의 T_* / WAIT_AOM은 원본과 같은 10 ns clock 정수입니다. shots 최대 1024, 전체 shots 최대 2,000,000 제한을 유지합니다.
+냉각 시간·반복, AOM wait, 초기화·검출 시간, microwave pulse step, pulse points, shots, threshold, 전체 실행 timeout은 각 탭에서 설정합니다. 기본값은 10 us 간격, 0부터 10개 시간점, 점당 500 shots, threshold 2입니다. GUI 시간은 us이며 JSON의 T_* / WAIT_AOM은 원본과 같은 10 ns clock 정수입니다. shots 최대 1024, 전체 shots 최대 2,000,000 제한을 유지합니다.
 
 ### 실행 범위와 종료
 
-GUI/API는 기존 비동기 실행·취소·로그 기반을 재사용하지만, 실제 FPGA 작업은 한 개의 `RABI_ACQUIRE` operation입니다. 이 operation 안에서 준비 → 모든 pulse 시간점 측정 → FPGA 정리를 수행합니다. 각 시간점마다 별도 workflow operation을 제출하지 않습니다. FPGA 시퀀스의 냉각·초기화·MW gate pulse·PMT 검출 순서는 유지합니다.
+GUI/API는 기존 비동기 실행·취소·로그 기반을 재사용하지만, 실제 FPGA 작업은 한 개의 `RABI_ACQUIRE` operation입니다. 이 operation 안에서 준비 → 모든 pulse 시간점 측정 → FPGA 정리를 수행합니다. 측정 프로그램을 한 번 올리고 모든 시간점과 shots를 FPGA 내부에서 반복합니다. FPGA 시퀀스의 냉각·초기화·MW gate pulse·PMT 검출 순서는 유지합니다.
 
-operation이 실행되는 동안 외부 제어자는 microwave 주파수와 출력을 고정해야 합니다. **완료·중단·timeout 때도 AnaPico 출력은 바꾸지 않습니다.** FPGA는 MW gate LOW, PMT counter OFF, EOM_2G LOW, 선택 AOM/EOM_7G_1/2 HIGH(cooling)로 정리합니다. 이는 기존 상태 복원이 아닙니다. FPGA 정리 실패는 오류로 남습니다. 다른 FPGA 작업과 동시 실행은 거부하지만 microwave는 외부 제어 범위이므로 예약하지 않습니다.
+operation이 실행되는 동안 외부 제어자는 microwave 주파수와 출력을 고정해야 합니다. **완료·중단·timeout 때도 AnaPico 출력은 바꾸지 않습니다.** FPGA는 MW gate LOW, PMT counter OFF, EOM_2G LOW, 선택 AOM/EOM_7G_1/2 HIGH(cooling)로 정리합니다. 이는 기존 상태 복원이 아닙니다. FPGA 정리 실패는 오류로 남습니다. 같은 FPGA의 다른 요청은 장비 FIFO에서 기다립니다. Microwave 등 외부 장비는 실험 전체 동안 예약하지 않습니다.
 
 ### 설정 파일 이전
 
@@ -158,9 +158,9 @@ GUI에서 냉각/검출 반복, 초기화·검출·AOM off wait, half π pulse, 
 
 제공된 `sequencer_spam.py`의 두 조건, 즉 **MW pulse 없음(target 0)** 및 **π pulse(target 1)**을 각 N_repeat에서 순서대로 반복합니다. 여기서 MW off는 FPGA gate에 pulse를 주지 않는다는 뜻이며 발생기 출력 OFF가 아닙니다.
 
-기본값은 cooling 500 us×2, init 1.5 us, detection 80 us, AOM wait 0.5 us, batch당 500 attempts, 상태별 10회 반복입니다. π pulse는 원본의 EA=76.77 us, EC=59.96 us를 사용합니다. 조건별 attempts는 기본 5,000회입니다.
+기존 저장 기본값은 cooling 500 us×2이며 연속 실행의 3.5ms 기준에는 미달하므로 직접 조정해야 합니다. 나머지는 init 1.5 us, detection 80 us, AOM wait 0.5 us, batch당 500 attempts, 상태별 10회 반복입니다. π pulse는 원본의 EA=76.77 us, EC=59.96 us를 사용합니다. 조건별 attempts는 기본 5,000회입니다.
 
-원본의 사전선별 코드가 주석 처리되어 있으므로 이를 새로 활성화하지 않았습니다. 현재 시퀀스에서는 보통 N_success=N_average입니다. FIFO의 `[N_success, address, count, 10]`를 검증하고 각 batch마다 address<N_success인 행만 final detection에 포함합니다. 0 photon은 유효 데이터로 유지하고 batch 경계를 보존합니다.
+원본의 사전선별 코드가 주석 처리되어 있으므로 이를 새로 활성화하지 않았습니다. 현재 시퀀스에서는 보통 N_success=N_average입니다. 연속 FIFO는 상태/배치/shot 식별자를 검증하며 모든 final detection shot을 저장합니다. 각 상태의 shots와 전체 반복은 하나의 측정 프로그램 안에서 실행합니다. 0 photon은 유효 데이터로 유지하고 batch 경계를 보존합니다.
 
 두 상태의 누적 population histogram(로그 Y축), target 0이 bright로/target 1이 dark로 판별된 비율, 두 상태 동일 가중 평균 SPAM error와 fidelity를 표시합니다. accepted 데이터가 0개인 상태의 conditional error/fidelity는 0이나 100%로 대신하지 않고 N/A로 표시합니다. 부분 readout은 received와 accepted 수 및 incomplete batch로 구분합니다. histogram의 마지막 39-bin은 overflow이고 raw counts는 자르지 않습니다.
 
@@ -209,3 +209,7 @@ Ramsey와 Initialization은 한 시간점의 shots가 모두 수신될 때마다
 장비 메뉴에서 RF/FPGA 등 그룹 이름을 바로 누르면 해당 상세 창이 열립니다. 메뉴 안의 추가 장비 단계는 제거했으며 그룹 창 내부 장비 탭은 그대로 유지합니다. 상세 창 제목은 RF, FPGA, CCD 등 그룹 이름만 표시합니다. Rabi population의 수집 중/최종 그래프에는 grid를 표시합니다.
 
 SPAM의 수집 중/종료 그래프는 같은 표시 방식을 사용합니다. successes/attempts 그래프는 제거했으며 원시 통계 저장은 유지합니다. Histogram은 정규화 확률이 아닌 누적 발생 횟수로 표시합니다. SPAM error Y축은 현재 오류율의 최소·최대에 여백을 더해 자동 조정합니다.
+
+## 장비별 큐·연속 실행 변경
+
+Rabi·SPAM의 단독 실행과 Queue는 3.5ms/행 사전 검사와 전체 실행 timeout을 공통으로 사용합니다. 기존 Queue는 다시 만들 필요가 없지만 냉각과 timeout 설정은 확인해야 합니다. Raw FIFO 형식과 중단 데이터, UI 갱신·장비 큐 정책은 [상세 안내](DEVICE_FIFO_AND_CONTINUOUS_ACQUISITION_KO.md)를 참고하세요.

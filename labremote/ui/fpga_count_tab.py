@@ -24,6 +24,8 @@ class FPGACountTab(QtWidgets.QWidget):
         self.connected = False
         self.run_handle = None
         self.once_handle = None
+        self.runs = {}
+        self.display_run = None
         self.seen_results = weakref.WeakValueDictionary()
         self.log_path = None
         self.log_error = None
@@ -77,8 +79,6 @@ class FPGACountTab(QtWidgets.QWidget):
         self.update_y_range()
         worker.connected.connect(self.on_connected); worker.disconnected.connect(self.on_disconnected)
         worker.handle_changed.connect(self.on_result); worker.waveform_changed.connect(self.on_repeat)
-        self.settle_timer=QtCore.QTimer(self);self.settle_timer.setInterval(25)
-        self.settle_timer.timeout.connect(self.controls)
         worker.task_changed.connect(self.controls)
         self.controls()
 
@@ -102,18 +102,12 @@ class FPGACountTab(QtWidgets.QWidget):
         if path: self.directory.setText(path)
 
     def controls(self, *args):
-        busy = (self.worker.waveform_runner.running() or
-                (self.once_handle is not None and not self.once_handle.done.is_set()))
-        settling = any(r.running() and r.handle is not None and r.handle.done.is_set()
-                       for r in self.worker.scan_runners.values())
-        if settling and not self.settle_timer.isActive():self.settle_timer.start()
-        elif not settling:self.settle_timer.stop()
-        occupied=getattr(self.worker,'_fpga_owner',None) is not None or any(t.running() for t in self.worker._background_tasks)
-        self.start.setEnabled(self.connected and not busy and not occupied)
-        self.once.setEnabled(self.connected and not busy and not occupied)
+        busy = any(not run['handle'].done.is_set() for run in self.runs.values())
+        self.start.setEnabled(self.connected)
+        self.once.setEnabled(self.connected)
         self.stop.setEnabled(busy)
         for field in (self.channel, self.exposure, self.average, self.interval, self.logging, self.directory, self.browse):
-            field.setEnabled(not busy)
+            field.setEnabled(True)
 
     def on_connected(self, *args):
         self.connected = True; self.status.setText('Ready'); self.controls()
@@ -123,8 +117,7 @@ class FPGACountTab(QtWidgets.QWidget):
         self.status.setText(message); self.controls()
 
     def begin(self, repeat):
-        if not self.connected or self.worker.waveform_runner.running() or getattr(self.worker,'_fpga_owner',None) is not None: return
-        if self.once_handle is not None and not self.once_handle.done.is_set(): return
+        if not self.connected:return
         self.log_path = None
         self.log_error = None
         try:
@@ -139,28 +132,47 @@ class FPGACountTab(QtWidgets.QWidget):
                 path.with_suffix('.mapping.json').write_text(json.dumps(snapshot(), ensure_ascii=False, indent=2), encoding='utf-8')
         except OSError as exc:
             self.status.setText('Log file could not be created: '+str(exc)); return
-        self.samples.clear(); self.seen_results.clear(); self.started = time.monotonic()
+        self.samples.clear(); self.started = time.monotonic()
         self.curve.set_data([], []); self.canvas.draw_idle(); self.count.setText('Photon count: Waiting')
         self.run_handle = self.once_handle = None
         args = (self.channel.currentData(), self.exposure.value(), self.average.value())
         if repeat: self.run_handle = self.api.start_count_tracking(*args, interval_s=self.interval.value())
         else: self.once_handle = self.api.measure_counts(*args)
+        handle=self.run_handle or self.once_handle
+        self.display_run=handle.request_id
+        self.runs[handle.request_id]=dict(handle=handle,repeat=repeat,started=self.started,
+                                        path=self.log_path,error=None)
         self.status.setText('Measuring'+(' — '+str(self.log_path) if self.log_path else ''))
         self.controls()
 
     def cancel(self):
-        if self.run_handle is not None and not self.run_handle.done.is_set(): self.run_handle.request_cancel()
-        if self.once_handle is not None and not self.once_handle.done.is_set(): self.once_handle.request_cancel()
+        for run in tuple(self.runs.values()):
+            if not run['handle'].done.is_set():run['handle'].request_cancel()
 
     def on_result(self, handle):
         if handle.action != 'MEASURE_COUNTS' or not handle.done.is_set(): return
         owner = getattr(handle.group, 'waveform_run_id', None)
-        if handle is not self.once_handle and not (self.run_handle and owner == self.run_handle.request_id): return
+        run_id=owner or handle.request_id
+        run=self.runs.get(run_id)
+        if run is None:return
         if handle.request_id in self.seen_results: return
         self.seen_results[handle.request_id] = handle
         if handle.error is not None:
-            self.status.setText(self.log_error or ('Stopped: '+str(handle.error))); self.controls(); return
-        value = handle.result; elapsed = value['monotonic_s']-self.started
+            if run_id==self.display_run:self.status.setText(run['error'] or ('Stopped: '+str(handle.error)))
+            self.controls(); return
+        value = handle.result; elapsed = value['monotonic_s']-run['started']
+        if run['path']:
+            try:
+                with run['path'].open('a',newline='',encoding='utf-8') as stream:
+                    csv.writer(stream).writerow((value['time_utc'],elapsed,value['channel'],value['ms'],
+                                                value['average'],value['count'],value['total_count']))
+            except OSError as exc:
+                run['error']='Logging failed; acquisition stopped: '+str(exc)
+                run['handle'].request_cancel();run['path']=None
+        if run_id!=self.display_run:
+            self.controls();return
+        self.log_path,self.log_error=run['path'],run['error']
+        if self.log_error:self.status.setText(self.log_error)
         spacing_ms = (elapsed - self.samples[-1][0]) * 1000 if self.samples else None
         stages = value.get('timings_ms', {})
         self.timing.setText('Timing (ms, sum of exposures): ' + ', '.join(
@@ -171,15 +183,6 @@ class FPGACountTab(QtWidgets.QWidget):
         self.count.setText(f"Photon count: {value['count']:g} / {value['ms']:g} ms (average {value['average']})")
         self.curve.set_data([p[0] for p in self.samples], [p[1] for p in self.samples])
         self.axis.relim(); self.axis.autoscale_view(); self.canvas.draw_idle()
-        if self.log_path:
-            try:
-                with self.log_path.open('a', newline='', encoding='utf-8') as stream:
-                    csv.writer(stream).writerow((value['time_utc'], elapsed,
-                        value['channel'], value['ms'], value['average'], value['count'], value['total_count']))
-            except OSError as exc:
-                self.log_error='Logging failed; acquisition stopped: '+str(exc)
-                self.cancel(); self.status.setText(self.log_error)
-                self.log_path = None
         if handle is self.once_handle and not self.log_error:
             self.status.setText('Completed'+(' — '+str(self.log_path) if self.log_path else ''))
         self.controls()
@@ -188,5 +191,3 @@ class FPGACountTab(QtWidgets.QWidget):
         if handle is not self.run_handle: return
         self.status.setText(self.log_error or ('Tracking: '+handle.status+(' — '+str(self.log_path) if self.log_path else '')))
         self.controls()
-        if handle.done.is_set() and self.worker.waveform_runner.running():
-            QtCore.QTimer.singleShot(50, lambda: self.on_repeat(handle))

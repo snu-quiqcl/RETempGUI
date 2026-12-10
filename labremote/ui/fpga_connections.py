@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 """One permanent connection page; successful connections reveal device tabs."""
 from PyQt5 import QtCore,QtWidgets as W
 from labremote.devices.fpga.ports import PortScanner
@@ -22,7 +23,7 @@ class FPGAConnections(W.QWidget):
         self.scanner=PortScanner(self);self.scanner.found.connect(self.found);self.scanner.failed.connect(self.status.setText)
         self.scan.clicked.connect(self.search);self.connect_button.clicked.connect(self.connect_device)
         self.table.currentCellChanged.connect(self.selection)
-        self.timer=QtCore.QTimer(self);self.timer.setInterval(200);self.timer.timeout.connect(self.poll);self.timer.start()
+        self.timer=ChangeRefresh(self);self.timer.setInterval(200);self.timer.timeout.connect(self.poll);self.timer.start()
 
     def search(self):
         if not self.scanner.isRunning():self.scanner.start()

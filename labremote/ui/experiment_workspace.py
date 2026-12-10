@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.ui.responsive import bounded_combo
 from labremote.ui.responsive import ScrollTabs
 """Shared experiment pages select a connected FPGA without moving running jobs."""
@@ -54,9 +55,9 @@ class ExperimentSlot(W.QWidget):
                 for title,name in items:self.choice.addItem(title,name)
                 self.choice.setCurrentIndex(max(0,self.choice.findData(self.selected)))
         w=self.worker();active=w is not None and busy(w)
-        self.choice.setEnabled(not active)
+        self.choice.setEnabled(True)
         ready=w is not None and connected(w)
-        if ready and not active and not self._selection_error and (self.current is None or self._pin_signatures.get(self.selected)!=w.profile.document()['pins']):
+        if ready and not self._selection_error and (self.current is None or self._pin_signatures.get(self.selected)!=w.profile.document()['pins']):
             self.choose(force=True)
             return
         self.queue_button.setEnabled(ready and self.current is not None and not self.host.queue_tab.still_running())
@@ -67,7 +68,7 @@ class ExperimentSlot(W.QWidget):
                               (' · 장비 사용 중' if active else '')+'\n각 FPGA의 저장된 실험 조건을 사용합니다.')
         if self.current is not None:
             for mapping in self.current.findChildren(MappingEditor):
-                mapping.setEnabled(not active)
+                mapping.setEnabled(True)
             # Keep the selector usable after unplugging; never strand it under
             # a disabled settings panel owned by the disconnected view.
             if not ready or active:
@@ -83,7 +84,7 @@ class ExperimentSlot(W.QWidget):
         name=self.choice.currentData()
         if name==self.selected and not force:return
         old=self.worker()
-        if (old is not None and busy(old)) or not self.confirm_mapping():
+        if not self.confirm_mapping():
             with QtCore.QSignalBlocker(self.choice):self.choice.setCurrentIndex(self.choice.findData(self.selected))
             return
         previous=self.current
@@ -232,7 +233,7 @@ class ExperimentWorkspace(ScrollTabs):
         else:
             from .workflow_tab import WorkflowTab
             self.add_slot(self,'Workflow',lambda w,b:WorkflowTab(b,host))
-        self.timer=QtCore.QTimer(self);self.timer.setInterval(300);self.timer.timeout.connect(self.refresh);self.timer.start()
+        self.timer=ChangeRefresh(self);self.timer.setInterval(300);self.timer.timeout.connect(self.refresh);self.timer.start()
 
     def add_slot(self,tabs,title,factory):
         slot=ExperimentSlot(self.host,title,factory,self)

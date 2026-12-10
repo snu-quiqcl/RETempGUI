@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.configuration.experiment_settings import read as read_settings, save as save_settings
 from labremote.configuration.preset_paths import experiment_preset_path
 from labremote.ui.responsive import ScrollTabs
@@ -18,6 +19,8 @@ class PhaseShifterTab(QtWidgets.QWidget):
         super().__init__(parent)
         self.worker = worker
         self.runner = worker.phase_shifter_runner
+        from labremote.api.devices import device_api
+        self.api=device_api(worker)
         self.fields = {}
         self.run_id = None
         self.points = []
@@ -128,7 +131,7 @@ class PhaseShifterTab(QtWidgets.QWidget):
         self.stop_button = QtWidgets.QPushButton('중지 · 부분 결과 보존')
         self.single_button.clicked.connect(lambda: self.start(True))
         self.start_button.clicked.connect(lambda: self.start(False))
-        self.stop_button.clicked.connect(self.runner.cancel)
+        self.stop_button.clicked.connect(lambda:self.api._stop_task(self.runner))
         for button in (self.single_button, self.start_button, self.stop_button):
             actions.addWidget(button)
         self.readiness = QtWidgets.QLabel()
@@ -166,7 +169,7 @@ class PhaseShifterTab(QtWidgets.QWidget):
         right.addWidget(self.open_result_button)
         self.mapping.selection_changed.connect(self.controls)
         worker.task_progress.connect(self.progress)
-        self.timer = QtCore.QTimer(self)
+        self.timer = ChangeRefresh(self)
         self.timer.setInterval(300)
         self.timer.timeout.connect(self.controls)
         self.timer.start()
@@ -242,12 +245,12 @@ class PhaseShifterTab(QtWidgets.QWidget):
                 any(task.running() for task in self.worker._background_tasks))
         self.readiness.setText(mapping_error or error or ('FPGA 연결 필요' if not ready else
                                'FPGA 작업 중' if busy else '실행 준비 완료'))
-        self.start_button.setEnabled(not (error or mapping_error) and ready and not busy and not active)
-        self.single_button.setEnabled(not (single_error or mapping_error) and ready and not busy and not active)
+        self.start_button.setEnabled(not (error or mapping_error) and ready)
+        self.single_button.setEnabled(not (single_error or mapping_error) and ready)
         self.stop_button.setEnabled(active)
         for widget in (self.settings_panel, self.load_button, self.save_button, self.validate_button,
                        self.directory, self.folder_button, self.open_result_button):
-            widget.setEnabled(not active)
+            widget.setEnabled(True)
 
     def validate_sequence(self):
         try:
@@ -300,7 +303,7 @@ class PhaseShifterTab(QtWidgets.QWidget):
         try:
             if not self.directory.text().strip():
                 raise ValueError('결과 저장 폴더를 지정하세요.')
-            handle = self.runner.start(self.value(), directory=self.directory.text(), single=single)
+            handle = self.api._start_task(self.runner,self.value(), directory=self.directory.text(), single=single)
             self.run_id = handle.request_id
             self.render_points([])
             self.status.setText(str(handle.error) if handle.done.is_set() and handle.error else '측정 시작')
@@ -348,4 +351,4 @@ class PhaseShifterTab(QtWidgets.QWidget):
     def shutdown(self):
         self.timer.stop()
         if self.runner.running():
-            self.runner.cancel()
+            self.api._stop_task(self.runner)

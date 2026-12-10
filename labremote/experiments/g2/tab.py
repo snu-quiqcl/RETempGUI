@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 """CW g2 collection and central-window effective HOM overlap analysis."""
 from copy import deepcopy
 from datetime import datetime
@@ -151,7 +152,7 @@ class G2Tab(W.QWidget):
         self.populate(c)
         self.render(Accumulator(c).data(), c)
         worker.task_progress.connect(self.progress)
-        self.timer = QtCore.QTimer(self)
+        self.timer = ChangeRefresh(self)
         self.timer.timeout.connect(self.controls)
         self.timer.start(300)
         self.controls()
@@ -260,14 +261,14 @@ class G2Tab(W.QWidget):
         w = self.worker
         running = w.g2_runner.running()
         busy = w.has_requests() or w.waveform_runner.running() or any(t.running() for t in w._background_tasks)
-        self.run.setEnabled(w.ps is not None and not w.connection_error and not w._closing and not busy)
+        self.run.setEnabled(w.ps is not None and not w.connection_error and not w._closing)
         self.stop.setEnabled(running)
-        self.acquisition_panel.setEnabled(not running)
-        self.mapping.setEnabled(not busy)
+        self.acquisition_panel.setEnabled(True)
+        self.mapping.setEnabled(True)
         for widget in [self.open_button, self.directory, self.folder_button, *self.preset_buttons]:
-            widget.setEnabled(not running)
+            widget.setEnabled(True)
         queue = getattr(self.host, 'queue_tab', None)
-        self.queue.setEnabled(not running and not (queue and queue.still_running()))
+        self.queue.setEnabled(not (queue and queue.still_running()))
         self.export_button.setEnabled(self.data is not None and self.data['completed_batches'] > 0)
 
     def load(self):
@@ -345,4 +346,4 @@ class G2Tab(W.QWidget):
 
     def shutdown(self):
         self.timer.stop()
-        self.worker.g2_runner.cancel()
+        self.api._stop_task(self.worker.g2_runner)

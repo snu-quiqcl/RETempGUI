@@ -42,7 +42,7 @@ Count-rate background M은 원본의 첫 광자 선택 편향 지표로, 잔류 
 
 ## 종료와 저장
 
-실행 중 같은 UI의 FPGA와 AFG를 점유합니다. 다른 탭의 source 설정/연결 해제는 차단됩니다.
+FPGA 측정과 AFG 설정은 각 장비 FIFO의 개별 요청입니다. 스캔 전체를 예약하지 않으며 다른 요청은 진행 중인 장비 요청 뒤에서 처리됩니다.
 별도 서버 클라이언트의 변경까지 잠그는 서버 lease는 없습니다.
 Stop/완료/오류 시 AFG output OFF를 요청하고 조회 확인합니다. 통신 단절로 OFF 확인에 실패하면
 cleanup failed를 기록합니다. AFG 주파수/진폭/offset은 마지막 스캔 설정으로 남습니다.

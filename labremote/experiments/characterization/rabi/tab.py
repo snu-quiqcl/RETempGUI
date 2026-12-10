@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.ui.responsive import FlowLayout
 from labremote.ui.pin_selector import PinSelector
 from labremote.devices.fpga.mapping import settings_path
@@ -29,7 +30,7 @@ class RabiTab(QtWidgets.QWidget):
             ('WAIT_AOM','AOM wait (us)',0,655.35,2,.1),('T_init','Initialization (us)',0,655.35,2,1),('T_det','Detection (us)',0,655.35,2,1),
             ('T_mw_step','Pulse time step (us)',.07,655.35,2,1),('N_qubit_control','Pulse points (from 0)',3,65535,0,1),
             ('N_average','Shots / point',1,1024,0,1),('N_threshold','Shared bright threshold (>=)',0,65535,0,1),
-            ('timeout_s','Timeout / point (s)',.1,3600,1,1)]:
+            ('timeout_s','Timeout / entire run (s)',.1,3600,1,1)]:
             field=QtWidgets.QDoubleSpinBox() if dec else QtWidgets.QSpinBox()
             if dec:field.setDecimals(dec)
             field.setRange(lo,hi);field.setSingleStep(step);self.fields[key]=field;form.addRow(title,field)
@@ -54,7 +55,7 @@ class RabiTab(QtWidgets.QWidget):
         self.config_valid=False
         try:self.populate(rabi.load(chamber));self.config_valid=True
         except Exception as exc:self.status.setText(str(exc))
-        self.timer=QtCore.QTimer(self);self.timer.setInterval(500);self.timer.timeout.connect(self.controls);self.timer.start()
+        self.timer=ChangeRefresh(self);self.timer.setInterval(500);self.timer.timeout.connect(self.controls);self.timer.start()
         worker.task_progress.connect(self.progress);self.controls()
 
     @property
@@ -99,20 +100,23 @@ class RabiTab(QtWidgets.QWidget):
             handle=self.api.run_rabi(self.chamber,settings=c,directory=self.directory.text())
             if handle.done.is_set() and handle.error:raise handle.error
             self.live_plot=None;self.live_revision=0
+            self.own_handle=handle
             self.run_id=handle.request_id;self.rendered_id=None;self.live={};self.live_axis=None;self.live_lines={};self.figure.clear();self.canvas.draw_idle();self.summary.setText('매 측정점 완료 시 갱신 · 피팅은 수집 종료 후');self.status.setText('Starting · '+self.run_id)
         except Exception as exc:self.status.setText(str(exc))
         self.controls()
 
     def controls(self):
         for box in self.roles.values():box.refresh()
-        runner=self.worker.rabi_runner;active=runner.running()
+        runner=self.worker.rabi_runner;run=runner.execution(chamber=self.chamber);active=run is not None and not run.handle.done.is_set()
         busy=self.worker.has_requests() or self.worker.waveform_runner.running() or any(t.running() for t in self.worker._background_tasks)
-        self.start_button.setEnabled(self.config_valid and self.worker.ps is not None and not self.worker.connection_error and not self.worker._closing and not busy)
-        self.stop_button.setEnabled(active and runner.settings['settings']['chamber']==self.chamber)
-        for field in (*self.fields.values(),self.mapping,*self.config_buttons):field.setEnabled(not active)
+        self.start_button.setEnabled(self.config_valid and self.worker.ps is not None and not self.worker.connection_error and not self.worker._closing)
+        self.stop_button.setEnabled(any(not h.done.is_set() for h in self.api._task_handles.get(runner,[])))
+        for field in (*self.fields.values(),self.mapping,*self.config_buttons):field.setEnabled(True)
 
     def progress(self,label,state):
-        if label!='RABI' or state.get('chamber')!=self.chamber or state.get('run_id')!=self.worker.rabi_runner.state.get('run_id'):return
+        if label!='RABI' or state.get('chamber')!=self.chamber:return
+        own=getattr(self,'own_handle',None)
+        if own is not None and not own.done.is_set() and state.get('run_id')!=own.request_id:return
         if self.run_id!=state['run_id']:
             self.result_loader.cancel()
             self.live_plot=None;self.live_revision=0

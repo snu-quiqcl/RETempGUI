@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.ui.responsive import FlowLayout
 from labremote.ui.pin_selector import PinSelector
 from labremote.devices.fpga.mapping import settings_path
@@ -93,7 +94,7 @@ class FluorescenceTab(QtWidgets.QWidget):
         try:self.populate(config.load_settings(chamber),default_fixed=True);self.config_valid=True
         except Exception as exc:self.status.setText(str(exc))
         worker.task_progress.connect(self.progress)
-        self.timer=QtCore.QTimer(self);self.timer.setInterval(300);self.timer.timeout.connect(self.controls);self.timer.start();self.controls()
+        self.timer=ChangeRefresh(self);self.timer.setInterval(300);self.timer.timeout.connect(self.controls);self.timer.start();self.controls()
 
     def populate(self,value,default_fixed=False):
         for key,field in self.fields.items():field.setValue(value[key])
@@ -118,8 +119,8 @@ class FluorescenceTab(QtWidgets.QWidget):
     def update_analysis_note(self,*args):
         fixed=self.fixed_mode.isChecked()
         active=self.worker.fluorescence_runner.running()
-        self.fields['exposure_ms'].setEnabled(not fixed and not active)
-        self.sample_interval.setEnabled(fixed and not active)
+        self.fields['exposure_ms'].setEnabled(not fixed)
+        self.sample_interval.setEnabled(fixed)
         dt_us=self.sample_interval.value() if fixed else self.fields['exposure_ms'].value()*1000
         n=self.fields['num_average'].value();df=1e6/dt_us/n;nyquist=500000/dt_us
         text=f"Sample interval: {dt_us:g} µs · Nyquist: {nyquist:g} Hz\nBatch: {n*dt_us/1000:g} ms · FFT spacing: {df:g} Hz"
@@ -167,12 +168,12 @@ class FluorescenceTab(QtWidgets.QWidget):
         for box in self.roles.values():box.refresh()
         runner=self.worker.fluorescence_runner;active=runner.running()
         ready=self.worker.ps is not None and not self.worker.connection_error and not self.worker._closing
-        self.start_button.setEnabled(self.config_valid and ready and not active and not self.worker.has_requests() and not self.worker.waveform_runner.running() and not any(t.running() for t in self.worker._background_tasks))
+        self.start_button.setEnabled(self.config_valid and ready)
         self.stop_button.setEnabled(active and runner.settings['settings']['chamber']==self.chamber)
-        for field in (*self.fields.values(),*self.roles.values(),*self.config_buttons):field.setEnabled(not active)
-        self.fixed_mode.setEnabled(not active);self.band_editor.setEnabled(not active)
-        self.sample_interval.setEnabled(not active and self.fixed_mode.isChecked())
-        self.fields['exposure_ms'].setEnabled(not active and not self.fixed_mode.isChecked())
+        for field in (*self.fields.values(),*self.roles.values(),*self.config_buttons):field.setEnabled(True)
+        self.fixed_mode.setEnabled(True);self.band_editor.setEnabled(True)
+        self.sample_interval.setEnabled(self.fixed_mode.isChecked())
+        self.fields['exposure_ms'].setEnabled(not self.fixed_mode.isChecked())
         try:
             route={r:b.currentText() for r,b in self.roles.items()}
             self.mapping_label.setText(f"{self.chamber} Fluorescence · PMT={route['PMT']} · 선택한 입력 핀으로 계수합니다.")

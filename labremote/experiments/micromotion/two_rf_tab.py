@@ -130,9 +130,9 @@ class TwoRFCompensationPage(MicromotionPage):
         running = w.two_rf_runner.running()
         busy = w.has_requests() or any(t.running() for t in w._background_tasks)
         ready = w.ps is not None and not w.connection_error and not w._closing
-        self.run.setEnabled(not getattr(self,'_rf_settings_error',None) and ready and not busy and bool(self._dac_workers) and self.rf_source.currentData() is not None)
-        self.stop.setEnabled(running);self.settings_panel.setEnabled(not running)
-        for widget in (self.directory,self.folder_button,self.open_button):widget.setEnabled(not running)
+        self.run.setEnabled(not getattr(self,'_rf_settings_error',None) and ready and bool(self._dac_workers) and self.rf_source.currentData() is not None)
+        self.stop.setEnabled(running);self.settings_panel.setEnabled(True)
+        for widget in (self.directory,self.folder_button,self.open_button):widget.setEnabled(True)
 
     def progress(self, label, state):
         if label != 'TWO_RF_COMPENSATION':return
@@ -224,4 +224,4 @@ class TwoRFCompensationPage(MicromotionPage):
             except Exception as exc:self.status.setText(str(exc))
 
     def shutdown(self):
-        self.timer.stop();self.worker.two_rf_runner.cancel()
+        self.timer.stop();self.api._stop_task(self.worker.two_rf_runner)

@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import OnConnected, ChangeRefresh
 from labremote.ui.responsive import FlowLayout
 from labremote.ui.responsive import ScrollTabs
 """Manual controls for OSA/MDT/local FPGA/QCoDeS motors, all through common APIs."""
@@ -121,7 +122,7 @@ class AuxiliaryTab(QtWidgets.QWidget):
             self.worker.handle_changed.connect(self._result)
             self.worker.task_changed.connect(lambda *_:self._buttons())
             if hasattr(self.worker,'waveform_changed'):self.worker.waveform_changed.connect(self._repeat_changed)
-            self.timer=QtCore.QTimer(self);self.timer.setInterval(60000)
+            self.timer=OnConnected(self);self.timer.setInterval(60000)
             self.timer.timeout.connect(lambda:self.api.auto_monitor() if self.connected else None);self.timer.start()
             self.worker.start();self._buttons()
             if self.family=='fpga':
@@ -175,7 +176,7 @@ class AuxiliaryTab(QtWidgets.QWidget):
         self.connect_btn.hide();self.serial.setReadOnly(True);self.scan_ports.hide();self.port_choices.hide()
         self.alias.setReadOnly(True)
         self.mapping_button.setText('핀 이름 설정…')
-        self.instance_timer=QtCore.QTimer(self);self.instance_timer.setInterval(250)
+        self.instance_timer=ChangeRefresh(self);self.instance_timer.setInterval(250)
         self.instance_timer.timeout.connect(self._buttons);self.instance_timer.timeout.connect(self.input_tab.controls);self.instance_timer.start()
 
     def attach_automation(self,bindings):
@@ -316,7 +317,7 @@ class AuxiliaryTab(QtWidgets.QWidget):
                 label.setToolTip('Commanded state only; this output has no physical readback.' if commanded else 'Click to turn OFF' if value else 'Click to turn ON')
                 if self.connected and value is None and not pending and not failed and OUTPUTS[name][1]!=0:
                     label.setToolTip('Slow port: 상태 읽기 미지원. 클릭하면 ON 명령을 보냅니다. ON/OFF *는 실제 읽기값이 아닌 마지막 성공 명령입니다.')
-                label.setEnabled(self.connected and not pending and getattr(self.worker,'_fpga_owner',None) is None)
+                label.setEnabled(self.connected)
 
     def _toggle_output(self,name):
         value=not bool(self.output_buttons[name].property('outputValue'))
@@ -390,7 +391,7 @@ class AuxiliaryTab(QtWidgets.QWidget):
         if self.family=='fpga':
             self.scan_ports.setEnabled(not self.connected and not self.port_scanner.isRunning())
             self.port_choices.setEnabled(not self.connected)
-        self.connect_btn.setEnabled(not self.connected and not self.worker.has_requests());self.disconnect_btn.setEnabled(self.connected)
+        self.connect_btn.setEnabled(not self.connected);self.disconnect_btn.setEnabled(self.connected)
         for button in self.buttons:button.setEnabled(self.connected)
         if self.family=='mdt':
             pid=self.worker.pid_runner

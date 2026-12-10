@@ -17,9 +17,9 @@ class LiveSummary:
     def __init__(self,settings):
         self.channels={role:ChannelSummary('spam',settings) for role in comparison_roles(settings)}
 
-    def add(self,record):
+    def add(self,record,*,snapshot=True):
         counts=comparison_counts(record['counts'])
-        channels={role:summary.add(dict(record,counts=counts[role])) for role,summary in self.channels.items()}
+        channels={role:summary.add(dict(record,counts=counts[role]),snapshot=snapshot) for role,summary in self.channels.items()}
         if any(value is None for value in channels.values()):return None
         if len(channels)==1:return channels['PMT']
         return dict(kind='spam',revision=channels['PMT']['revision'],detectors=channels)

@@ -8,6 +8,20 @@ from labremote.runtime.errors import OperationCancelled
 from labremote.runtime.parameters import LIBRARY, bind_device, DeviceProxy
 from labremote.runtime.network import configure_client_timeout
 
+
+class TaskSet:
+    """UI readers iterate a snapshot while workflow threads retire tasks."""
+    def __init__(self):self._items=set();self._lock=threading.RLock()
+    def add(self,value):
+        with self._lock:self._items.add(value)
+    def discard(self,value):
+        with self._lock:self._items.discard(value)
+    def __iter__(self):
+        with self._lock:return iter(tuple(self._items))
+    def __len__(self):
+        with self._lock:return len(self._items)
+
+
 class DeviceWorker(QtCore.QThread):
     task_changed = QtCore.pyqtSignal(str, object)
     task_progress = QtCore.pyqtSignal(str, object)
@@ -29,7 +43,7 @@ class DeviceWorker(QtCore.QThread):
         self._pending = []
         self._active = None
         self._closing = False
-        self._background_tasks = set()
+        self._background_tasks = TaskSet()
         self.ui_heartbeat = None
         self._monitor_pending = set()
         self.monitor = self.make_monitor()
@@ -37,6 +51,7 @@ class DeviceWorker(QtCore.QThread):
         self.cli = self.ps = self.raw_device = None
         self.name = None
         self._execution_device = None
+        self._connection_target = None
         self.connection_error = False
         self._timed_out = False
         self._snapshot = None
@@ -44,26 +59,28 @@ class DeviceWorker(QtCore.QThread):
         self.library_updates = LibraryUpdates(self)
         from .auto_monitor import AUTO_MONITOR
         AUTO_MONITOR.register(self)
+        from labremote.ui.change_refresh import watch_worker
+        watch_worker(self)
 
     def make_monitor(self):
         raise NotImplementedError("Device family must supply its monitor")
 
     def enqueue(self, handle):
         with self._lock:
-            scan_owner = getattr(self, '_spam_scan_owner', None)
-            if scan_owner is not None and getattr(handle.group, 'owner', None) is not scan_owner and handle.action != 'DISCONNECT':
-                if getattr(handle, 'automatic_monitor', False):
-                    self._monitor_pending.discard(handle.monitor_key)
-                    handle.finish()
-                else:
-                    handle.finish(RuntimeError('Device is occupied by SPAM 2D Scan: ' + str(self.name)))
-                return handle
             if self._closing:
                 handle.finish(OperationCancelled('Worker is shutting down'))
                 return handle
             # Context is diagnostic only. The worker FIFO owns each operation.
             owner=getattr(handle.group,'owner',None)
             if owner is not None:owner.remember(self)
+            from .ownership import DEFAULT_MANAGER
+            args=handle.arguments
+            if handle.action=='CONNECT' and all(k in args for k in ('host','port','name')):
+                self._connection_target=(('serial',args['host'],args['name']) if self.family=='fpga' else
+                                         (args['host'],args['port'],args['name']))
+            identity=self._connection_target or self._execution_device or ('unconnected',id(self))
+            handle.operation_device=identity
+            handle.device_ticket=DEFAULT_MANAGER.reserve({identity})
             self._pending.append(handle)
             self._queue.put(handle)
         self.handle_changed.emit(handle)
@@ -91,6 +108,15 @@ class DeviceWorker(QtCore.QThread):
         with self._lock:
             for handle in self._pending: handle.request_cancel()
             if self._active: self._active.request_cancel()
+
+    def cancel_group(self, group):
+        """Cancel only this caller's requests; device Stop uses cancel_pending."""
+        if group is None:return self.cancel_pending()
+        group.stop.set()
+        with self._lock:
+            for handle in [*self._pending,self._active]:
+                if handle is not None and handle.group is not None and handle.group.owner is group.owner:
+                    handle.request_cancel()
 
     def cancel_power_ramp(self):
         with self._lock:
@@ -160,6 +186,10 @@ class DeviceWorker(QtCore.QThread):
         from labremote.runtime.runner import OperationRunner
         OperationRunner.execute(self, handle)
 
+    def operation_scope(self, handle):
+        from contextlib import nullcontext
+        return nullcontext()
+
     def run(self):
         try:
             while True:
@@ -178,6 +208,8 @@ class DeviceWorker(QtCore.QThread):
             self._disconnect()
             with self._lock:
                 for handle in self._pending:
+                    from .ownership import DEFAULT_MANAGER
+                    DEFAULT_MANAGER.withdraw(handle.device_ticket)
                     handle.finish(OperationCancelled('Worker stopped before execution'))
                 self._pending.clear()
             for task in tasks:task.join()

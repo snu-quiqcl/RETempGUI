@@ -30,6 +30,8 @@ class ExecutionHandle:
     error: object = None
     result: object = field(default=None, init=False)
     completed_at_ns: int = field(default=0, init=False)
+    started_at: float = field(default=0., init=False)
+    finished_at: float = field(default=0., init=False)
     location: str = ''
     arguments: dict = field(default_factory=dict)
     write_guard: object = field(default=None,repr=False)
@@ -93,6 +95,7 @@ class ExecutionHandle:
                 self.result = result if error is None else None
                 self.status = ('cancelled' if isinstance(error, OperationCancelled) else 'failed') if error else 'completed'
                 self.completed_at_ns = time.perf_counter_ns()
+                self.finished_at = time.monotonic()
                 self.done.set()
         self.notify()
         return error

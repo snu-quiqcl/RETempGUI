@@ -11,3 +11,7 @@ class ResourceBusy(RuntimeError):
 
 class UnexpectedReadback(RuntimeError):
     """The observed value differs from the expected value."""
+
+
+class AcquisitionTimeout(RuntimeError):
+    """Measurement deadline expired; transport and hardware cleanup succeeded."""

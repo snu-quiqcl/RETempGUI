@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 """Micromotion subpage: AFG frequency scan, no DAC controls."""
 import json
 from pathlib import Path
@@ -70,7 +71,7 @@ class SecularScanPage(W.QWidget):
         worker.task_progress.connect(self.progress)
         self.chamber.currentTextChanged.connect(self.change_chamber)
         self.load_settings()
-        self.timer=QtCore.QTimer(self);self.timer.setInterval(500);self.timer.timeout.connect(self.tick);self.timer.start()
+        self.timer=ChangeRefresh(self);self.timer.setInterval(500);self.timer.timeout.connect(self.tick);self.timer.start()
         split.setSizes([360,900]);self.tick();self.render()
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,scroll)
@@ -121,9 +122,9 @@ class SecularScanPage(W.QWidget):
         busy=w.has_requests() or any(t.running() for t in w._background_tasks)
         source=self._sources.get(self.source.currentData())
         ready=source is not None and source.ps is not None and not source.connection_error and not source._closing
-        self.run.setEnabled(w.ps is not None and not w.connection_error and not w._closing and not busy and ready)
-        self.stop.setEnabled(running or w.micromotion_runner.running() or w.two_rf_runner.running());self.settings_panel.setEnabled(not running)
-        for widget in (self.directory,self.folder_button,self.open_button):widget.setEnabled(not running)
+        self.run.setEnabled(w.ps is not None and not w.connection_error and not w._closing and ready)
+        self.stop.setEnabled(running or w.micromotion_runner.running() or w.two_rf_runner.running());self.settings_panel.setEnabled(True)
+        for widget in (self.directory,self.folder_button,self.open_button):widget.setEnabled(True)
 
     def progress(self,label,state):
         if label!='SECULAR_SCAN' or state.get('run_id')!=self.worker.secular_runner.state.get('run_id'):return
@@ -188,4 +189,4 @@ class SecularScanPage(W.QWidget):
             except Exception as exc:self.status.setText(str(exc))
 
     def shutdown(self):
-        self.timer.stop();self.worker.secular_runner.cancel()
+        self.timer.stop();self.api._stop_task(self.worker.secular_runner)

@@ -1,3 +1,4 @@
+from labremote.runtime.errors import AcquisitionTimeout
 """Exclusive decay acquisition: one FPGA run per PC batch, with cleanup."""
 import threading
 import time
@@ -43,13 +44,13 @@ def run(controller,c,cancelled,on_rows,on_chunk,on_batch=None):
                 rows=[];deadline=time.monotonic()+c['timeout_s'];start=time.monotonic()
                 while True:
                     check()
-                    if time.monotonic()>deadline:raise TimeoutError('Decay batch timeout')
+                    if time.monotonic()>deadline:raise AcquisitionTimeout('Decay batch timeout')
                     status=d.sequencer_running_status()
                     if status not in ('running','stopped'):raise RuntimeError('Invalid sequencer status')
                     available=length()
                     while available:
                         check()
-                        if time.monotonic()>deadline:raise TimeoutError('Decay FIFO timeout')
+                        if time.monotonic()>deadline:raise AcquisitionTimeout('Decay FIFO timeout')
                         size=min(available,500);values=d.read_fifo_data(size)
                         last_fifo_received_at=datetime.now().astimezone().isoformat(timespec='milliseconds')
                         if first_fifo_received_at is None:first_fifo_received_at=last_fifo_received_at

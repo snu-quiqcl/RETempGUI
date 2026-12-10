@@ -1,3 +1,4 @@
+from labremote.runtime.errors import AcquisitionTimeout
 """One Rabi pulse-length point on the existing FPGA serial worker."""
 import threading
 import time
@@ -39,7 +40,7 @@ def _acquire_batch(controller,c,index,cancelled,on_rows,deadline=None):
     program=setup_rabi_program(index,c,hardware(c['roles']))
     def check():
         if cancelled.is_set():raise OperationCancelled('Rabi cancelled')
-        if deadline is not None and time.monotonic()>deadline:raise TimeoutError('Rabi point timeout')
+        if deadline is not None and time.monotonic()>deadline:raise AcquisitionTimeout('Rabi point timeout')
     def length():
         n=d.fifo_data_length()
         if type(n) is not int or not 0<=n<=65535:raise RuntimeError('Invalid FIFO length')
@@ -52,13 +53,13 @@ def _acquire_batch(controller,c,index,cancelled,on_rows,deadline=None):
     dual=c.get('detector_count',1)==2;counts=[];second=[]
     while True:
         check()
-        if time.monotonic()>deadline:raise TimeoutError('Rabi point timeout')
+        if time.monotonic()>deadline:raise AcquisitionTimeout('Rabi point timeout')
         state=d.sequencer_running_status()
         if state not in ('running','stopped'):raise RuntimeError('Invalid sequencer status')
         n=length()
         while n:
             check()
-            if time.monotonic()>deadline:raise TimeoutError('Rabi FIFO timeout')
+            if time.monotonic()>deadline:raise AcquisitionTimeout('Rabi FIFO timeout')
             size=min(n,500);rows=d.read_fifo_data(size)
             if not isinstance(rows,list) or len(rows)!=size or any(len(r)!=4 for r in rows):raise RuntimeError('Malformed Rabi FIFO')
             valid=all(all(type(v) is int and 0<=v<=65535 for v in r) and r[0]==len(counts)+i and ((r[3]==11) if dual else (r[1]==index and r[3]==10)) for i,r in enumerate(rows)) and len(counts)+size<=c['N_average']
@@ -73,17 +74,7 @@ def _acquire_batch(controller,c,index,cancelled,on_rows,deadline=None):
     return {'PMT':counts,'PMT2':second} if dual else counts
 
 def run(controller,c,cancelled,on_rows,on_point):
-    controller._idle()
-    try:
-        if cancelled.is_set():raise OperationCancelled('Rabi cancelled')
-        cleanup(controller,c['roles'])
-        for index in range(c['N_qubit_control']):
-            counts=acquire(controller,c,index,cancelled,lambda rows,valid:on_rows(index,rows,valid))
-            on_point(index,counts)
-    except Exception as original:
-        try:cleanup(controller,c['roles'])
-        except Exception as exc:raise ConnectionError(f'Rabi FPGA cleanup failed: {exc}; original: {original}') from exc
-        raise
-    else:
-        try:cleanup(controller,c['roles'])
-        except Exception as exc:raise ConnectionError(f'Rabi FPGA cleanup failed: {exc}') from exc
+    from labremote.experiments.characterization.shared.streaming import run as stream
+    def record(point):
+        if point['complete']:on_point(point['index'],point['counts'])
+    return stream(controller,'rabi',c,cancelled,lambda index,condition,rows,valid:on_rows(index,rows,valid),record)

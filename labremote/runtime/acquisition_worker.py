@@ -13,7 +13,8 @@ class AcquisitionWorker(DeviceWorker):
         self.waveform_runner=WaveformRunner(self,self.repeat_method)
 
     def cancel_pending(self):
-        self.waveform_runner.suspend()
+        # A device Stop cancels current/pending runs; a new request may start.
+        # Suspension is reserved for disconnect/reconnect.
         super().cancel_pending()
 
     def _disconnect(self):

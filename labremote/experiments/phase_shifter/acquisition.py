@@ -1,3 +1,4 @@
+from labremote.runtime.errors import AcquisitionTimeout
 """Worker-thread acquisition with FIFO streaming and output cleanup."""
 import threading
 import time
@@ -71,7 +72,7 @@ def run(controller, c, scan_codes, cancelled, on_rows, on_point, builder=None):
             while True:
                 check()
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(f'Phase code {code}: timeout')
+                    raise AcquisitionTimeout(f'Phase code {code}: timeout')
                 state = d.sequencer_running_status()
                 if state not in ('running', 'stopped'):
                     raise ValueError('Invalid sequencer status')
@@ -79,7 +80,7 @@ def run(controller, c, scan_codes, cancelled, on_rows, on_point, builder=None):
                 while available:
                     check()
                     if time.monotonic() >= deadline:
-                        raise TimeoutError(f'Phase code {code}: FIFO timeout')
+                        raise AcquisitionTimeout(f'Phase code {code}: FIFO timeout')
                     n = min(available, 512)
                     rows = read(n)
                     on_rows(code, rows)  # Preserve even records rejected by validation below.

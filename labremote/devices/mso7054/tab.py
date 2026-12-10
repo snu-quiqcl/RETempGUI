@@ -109,7 +109,7 @@ class MSO7054Tab(DS1052ETab):
     def _buttons(self):
         super()._buttons()
         for combo, read, apply, actual in getattr(self, 'impedance_controls', {}).values():
-            for widget in (combo, read, apply): widget.setEnabled(self.connected and not self.worker.has_requests())
+            for widget in (combo, read, apply): widget.setEnabled(self.connected)
         if hasattr(self, 'track_start'):
             self.track_start.setEnabled(self.connected and not self.tracking)
             self.track_stop.setEnabled(self.tracking)

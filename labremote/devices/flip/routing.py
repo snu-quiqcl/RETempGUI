@@ -19,7 +19,6 @@ class FlipRouting:
             raise ConnectionError('Main server changed; reload flippers and check route settings')
         route=config['routes'].get(chamber,{})
         if not route:raise ValueError(chamber+' flipper mapping is not configured; no movement')
-        if self.task.running():raise RuntimeError('Flipper routing is already running')
         plan=[]
         for name,position in sorted(route.items()):
             if self.available_names is not None and name not in self.available_names:
@@ -29,8 +28,8 @@ class FlipRouting:
             expected=(config.get('host'),config.get('port'),name)
             if config.get('host') and worker._execution_device!=expected:
                 raise ConnectionError(name+' is connected to a different server; reconnect before routing')
-            if worker.ps is None or worker.connection_error or worker.has_requests():
-                raise ConnectionError('Connect idle '+name+' before routing')
+            if worker.ps is None or worker.connection_error:
+                raise ConnectionError('Connect '+name+' before routing')
             plan.append((name,position))
         return tuple(plan)
 

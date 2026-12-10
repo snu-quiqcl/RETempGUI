@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from types import SimpleNamespace
 from collections import deque
 from PyQt5 import QtCore, QtWidgets, QtGui
@@ -88,7 +89,9 @@ class FlipTab(QtWidgets.QWidget):
         for route in config.get('routes',{}).values():saved.update(route)
         for name in sorted(saved):self._add_worker(name)
         oven.relays.handle_changed.connect(self._shutter_result)
-        self.timer=QtCore.QTimer(self);self.timer.setInterval(150);self.timer.timeout.connect(self._tick);self.timer.start()
+        oven.relays.connected.connect(self._monitor_shutters)
+        if oven.relays.ps is not None:self._monitor_shutters()
+        self.timer=ChangeRefresh(self);self.timer.setInterval(150);self.timer.timeout.connect(self._tick);self.timer.start()
         self._tick()
 
     def _add_worker(self,name):
@@ -248,8 +251,8 @@ class FlipTab(QtWidgets.QWidget):
         self.state.setText('EA/EC 경로 저장 완료 · 자동 EC 경로 '+('ON' if automatic else 'OFF')+' · 장비는 이동하지 않았습니다.')
 
     def _guard(self):
-        if self._closing or self.oven.task.running() or self.routing.task.running():
-            raise RuntimeError('Oven/route workflow is active; manual control is locked')
+        if self._closing or self.oven.task.running():
+            raise RuntimeError('Oven loading is active; the loading interlock locks manual control')
 
     def _failure(self,action,message):
         self.state.setText(action+': '+message);self.log_message.emit(action+': '+message)
@@ -318,7 +321,6 @@ class FlipTab(QtWidgets.QWidget):
         try:
             self._guard();worker=self.workers[name]
             if self._bulk_active:raise RuntimeError('Wait for flipper connections to finish')
-            if worker.has_requests():raise RuntimeError('Wait for this flipper operation to finish')
             self.cards[name]['error']=''
             if action=='DISCONNECT':DeviceAPI(worker).disconnect();return
             if worker._execution_device is None or worker._execution_device[:2]!=self.endpoint():
@@ -373,20 +375,17 @@ class FlipTab(QtWidgets.QWidget):
         for name,controls in self.shutter_controls.items():
             show_shutter(controls['state'],self.oven.relays,name,controls['open'],controls['close'])
 
+    def _monitor_shutters(self,*args):
+        from labremote.runtime.auto_monitor import AUTO_MONITOR
+        AUTO_MONITOR.subscribe(self.oven.relays,('SHUTTER_READ',
+            lambda w:{n:Context().acquire(getattr(w.ps,n)) for n in ('shutter_1','shutter_2')}),2.)
+
     def _tick(self):
         self._pump_connect_all()
         self._update_shutter_states()
-        import time
-        relay_worker=self.oven.relays
-        if (not self._closing and relay_worker.ps is not None and not relay_worker.io_fault and not relay_worker.connection_error
-                and not self.oven.task.running() and not self.routing.task.running() and not relay_worker.has_requests()
-                and time.monotonic()>=getattr(self,'_next_shutter_read',0)):
-            self._next_shutter_read=time.monotonic()+2
-            from labremote.runtime.auto_monitor import AUTO_MONITOR
-            AUTO_MONITOR.request(relay_worker,('SHUTTER_READ',lambda w:{n:Context().acquire(getattr(w.ps,n)) for n in ('shutter_1','shutter_2')}))
-        active=self._closing or self._bulk_active or self.oven.task.running() or self.routing.task.running()
+        active=self._closing or self._bulk_active or self.oven.task.running()
         worker=self.workers.get(self.selected.currentText())
-        idle=not active and not self._discovering and worker is not None and not worker.has_requests()
+        idle=not active and not self._discovering and worker is not None
         self.connect_button.setEnabled(idle and self.selected.currentText() in self._server_names and self._listed_endpoint==self.endpoint());self.selected.setEnabled(not active and not self._discovering)
         self.disconnect_button.setEnabled(idle and worker is not None and worker.ps is not None)
         for b in (self.pos1,self.pos2,self.read_button):b.setEnabled(idle and self.selected.currentText() in self._server_names and worker is not None and worker.ps is not None and worker._execution_device is not None and worker._execution_device[:2]==self.endpoint() and not worker.connection_error)
@@ -399,7 +398,7 @@ class FlipTab(QtWidgets.QWidget):
         connection_color(self.connect_all_button,'connected' if self._server_names and count==len(self._server_names) else 'partial' if count else 'disconnected')
         for name,card in self.cards.items():
             w=self.workers[name];buttons=card['buttons'];ready=self._connected_name(name)
-            idle=not active and not self._discovering and not w.has_requests()
+            idle=not active and not self._discovering
             listed=name in self._server_names and self._listed_endpoint==self.endpoint()
             buttons['connect'].setEnabled(idle and listed and not ready)
             buttons['disconnect'].setEnabled(idle and w.ps is not None)
@@ -413,7 +412,7 @@ class FlipTab(QtWidgets.QWidget):
         relay=self.oven.relays
         self.shutter_connect.setEnabled(not active and not relay.has_requests())
         for controls in self.shutter_controls.values():
-            for key in ('read','open','close'):controls[key].setEnabled(not active and not relay.has_requests() and relay.ps is not None and not relay.io_fault)
+            for key in ('read','open','close'):controls[key].setEnabled(not active and relay.ps is not None and not relay.io_fault)
         for b in (self.ea,self.ec):b.setEnabled(not active)
 
     def shutdown(self):

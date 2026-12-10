@@ -4,7 +4,7 @@ Open **Experiments → Daily characterization → EA / EC → SPAM 2D Scan**.
 Choose the FPGA and each axis's family, device, channel, parameter, start/end,
 point count and settle delay. X varies fastest; both axes scan in ascending
 order with endpoints included. Each cell runs both states and all repeats of
-the unchanged SPAM PulseRunner, through a separate instance that preserves the
+the shared continuous SPAM PulseRunner, through a separate instance that preserves the
 standalone SPAM tab's results. Save/load uses separate `spam_2d` presets.
 
 | Target | Axes | Units |
@@ -59,8 +59,7 @@ The default restore option reads both starting device-axis values before any
 write and restores them after success, failure or Stop. Unknown initial values
 fail before writes. DDS readbacks may be last-transmitted settings. Restoration
 failures are recorded. Turning restore off leaves the last requested settings.
-The local client reserves the FPGA and rejects other control requests to the
-axis device workers during the scan; other clients on the server are not locked.
+Each axis write/readback and FPGA acquisition uses its device FIFO. Other requests wait only for the active operation, not for the whole scan. All four corner conditions pass the 3.5 ms/row cooling preflight before the first device command.
 
 Select average error, fidelity, state-specific error or acceptance in the map.
 Gray cells have no completed/valid result; crosses mark failed/cancelled points.

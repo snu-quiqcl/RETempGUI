@@ -7,7 +7,7 @@ class LiveSummary:
         self.kind=kind;self.settings=settings;self.seen=set();self.points=[]
         self.states=[dict(histogram=[0]*40,attempts=0,successes=0,received=0,bright=0,batches=0) for _ in range(2)]
 
-    def add(self,record):
+    def add(self,record,*,snapshot=True):
         if not record['complete'] or record['index'] in self.seen:return None
         self.seen.add(record['index']);counts=record['counts'];n=len(counts)
         bright=sum(v>=self.settings['N_threshold'] for v in counts)
@@ -18,12 +18,14 @@ class LiveSummary:
             for v in counts:state['histogram'][v]+=1
             state['attempts']+=record['attempts'];state['successes']+=record['successes']
             state['received']+=n;state['bright']+=bright;state['batches']+=1
+            if not snapshot:return None
             errors=[(s['bright'] if i==0 else s['received']-s['bright'])/s['received'] if s['received'] else None for i,s in enumerate(self.states)]
             data=dict(states=self.states,threshold=self.settings['N_threshold'],errors=errors+[sum(errors)/2 if all(e is not None for e in errors) else None])
         else:
             step=(self.settings['precession_time']*.00001 if self.kind in ('ramsey','spin_echo') else
                   self.settings['T_mw_step']*.01 if self.kind=='rabi' else self.settings['T_init_step']*.01)
             self.points.append([record['index']*step,bright/n if n else None])
+            if not snapshot:return None
             histogram=[0]*41
             for v in counts:histogram[min(v,40)]+=1
             data=dict(points=sorted(self.points),histogram=histogram)

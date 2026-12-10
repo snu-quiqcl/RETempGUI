@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.ui.responsive import FlowLayout
 from labremote.ui.responsive import ScrollTabs
 from labremote.devices.fpga.mapping import settings_path
@@ -53,7 +54,7 @@ class DecayExperimentTab(QtWidgets.QWidget):
         self.figure=Figure(figsize=(14,12));self.canvas=FigureCanvasQTAgg(self.figure);self.canvas.setMinimumSize(900,850);plot_scroll=QtWidgets.QScrollArea();plot_scroll.setWidgetResizable(True);plot_scroll.setWidget(self.canvas);layout.addWidget(plot_scroll,1);split.setSizes([420,900])
         try:self.populate(config.load(chamber,mode))
         except Exception as exc:self.populate(config.defaults(chamber,mode));self.status.setText(str(exc))
-        worker.task_progress.connect(self.progress);self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.controls);self.timer.start(300);self.controls()
+        worker.task_progress.connect(self.progress);self.timer=ChangeRefresh(self);self.timer.timeout.connect(self.controls);self.timer.start(300);self.controls()
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,scroll)
     def populate(self,c):
@@ -95,7 +96,7 @@ class DecayExperimentTab(QtWidgets.QWidget):
         self.controls()
     def controls(self):
         w=self.worker;r=w.decay_runner;busy=w.has_requests() or w.waveform_runner.running() or any(t.running() for t in w._background_tasks)
-        self.run.setEnabled(w.ps is not None and not w.connection_error and not w._closing and not busy)
+        self.run.setEnabled(w.ps is not None and not w.connection_error and not w._closing)
         self.stop.setEnabled(r.running() and (r.settings['settings']['chamber'],r.settings['settings']['mode'])==(self.chamber,self.mode))
         for b in (*self.fields.values(),*self.roles.values(),*self.profile_buttons):b.setEnabled(not r.running())
         self.mapping.setEnabled(not r.running())

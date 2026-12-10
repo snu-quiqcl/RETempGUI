@@ -63,13 +63,7 @@ def submit(worker, angle, names, calibration=None):
     with _TASK_LOCK:
         if worker.ps is None or worker.connection_error or worker._closing:
             raise ConnectionError('FPGA를 먼저 연결하세요.')
-        if busy(worker) or worker.has_requests():
-            raise RuntimeError('다른 FPGA 작업이 끝난 뒤 위상을 적용하세요.')
-
         def execute(w):
-            # Recheck after queueing; another workflow may have started meanwhile.
-            if busy(w):
-                raise RuntimeError('실험 실행 중에는 수동 위상을 변경할 수 없습니다.')
             return apply(w.raw_device.controller, value, Cancellation())
 
         return DeviceAPI(worker)._submit('PHASE_HOLD', execute, arguments=value)

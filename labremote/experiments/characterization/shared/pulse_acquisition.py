@@ -1,10 +1,13 @@
 """One queue operation for Ramsey or SPAM; FPGA only, including cleanup."""
 import time
-from labremote.runtime.errors import OperationCancelled
+from labremote.runtime.errors import OperationCancelled, AcquisitionTimeout
 from labremote.experiments.characterization.rabi.model import hardware
 from labremote.experiments.characterization.rabi.acquisition import cleanup
 
 def run(controller,kind,c,cancelled,on_rows,on_record):
+    if kind=='spam':
+        from .streaming import run as stream
+        return stream(controller,kind,c,cancelled,on_rows,on_record)
     controller._idle();d=controller.device
     def check():
         if cancelled.is_set():raise OperationCancelled(kind+' cancelled')
@@ -21,13 +24,13 @@ def run(controller,kind,c,cancelled,on_rows,on_record):
         if deadline is None:deadline=time.monotonic()+c['timeout_s']
         while True:
             check()
-            if time.monotonic()>deadline:raise TimeoutError(kind+' acquisition timeout')
+            if time.monotonic()>deadline:raise AcquisitionTimeout(kind+' acquisition timeout')
             state=d.sequencer_running_status()
             if state not in ('running','stopped'):raise RuntimeError('Invalid sequencer status')
             available=length()
             while available:
                 check()
-                if time.monotonic()>deadline:raise TimeoutError(kind+' FIFO timeout')
+                if time.monotonic()>deadline:raise AcquisitionTimeout(kind+' FIFO timeout')
                 size=min(500,available);rows=d.read_fifo_data(size)
                 if not isinstance(rows,list) or len(rows)!=size or any(not isinstance(r,(list,tuple)) or len(r)!=4 for r in rows):raise RuntimeError('Malformed FIFO rows')
                 valid=received+size<=expected and all(all(type(v) is int and 0<=v<=65535 for v in r) for r in rows)
@@ -56,31 +59,6 @@ def run(controller,kind,c,cancelled,on_rows,on_record):
                     point=records.setdefault(r[1],dict(index=r[1],counts=[],complete=False));point['counts'].append(r[2]);point['complete']=len(point['counts'])==c['N_average'];changed.add(r[1])
                 for index in sorted(changed):on_record(records[index])
             collect(build_program(c,h),c['N_average']*(c['max_precession_count'] if kind in ('ramsey','spin_echo') else c['N_init_control']),-1,-1,consume)
-        else:
-            from labremote.experiments.characterization.spam.sequence import build_program
-            for batch in range(c['N_repeat']):
-                for condition in (0,1):
-                    if c.get('detector_count',1)==2:
-                        record=dict(index=batch*2+condition,batch=batch,condition=condition,attempts=c['N_average'],successes=0,received_rows=0,counts={'PMT':[],'PMT2':[]},complete=False)
-                        deadline=time.monotonic()+c['timeout_s']
-                        # Two words per shot; preserve the requested shot count and condition order.
-                        for offset in range(0,c['N_average'],512):
-                            sub=dict(c,N_average=min(512,c['N_average']-offset))
-                            def consume(rows,received,apply):
-                                if not apply:return all(r[0]==received+i and r[3]==11 for i,r in enumerate(rows))
-                                record['counts']['PMT'].extend(r[1] for r in rows)
-                                record['counts']['PMT2'].extend(r[2] for r in rows)
-                                record['received_rows']+=len(rows);record['successes']=record['received_rows']
-                                record['complete']=record['received_rows']==c['N_average'];on_record(record)
-                            collect(build_program(condition,sub,h),sub['N_average'],batch,condition,consume,deadline,offset)
-                        continue
-                    record=dict(index=batch*2+condition,batch=batch,condition=condition,attempts=c['N_average'],successes=None,received_rows=0,counts=[],complete=False)
-                    def consume(rows,received,apply):
-                        success=record['successes'] if record['successes'] is not None else rows[0][0]
-                        if not apply:return 0<=success<=c['N_average'] and all(r[0]==success and r[1]==received+i and r[3]==10 for i,r in enumerate(rows))
-                        record['successes']=success;record['counts'].extend(r[2] for r in rows if r[1]<success)
-                        record['received_rows']+=len(rows);record['complete']=record['received_rows']==c['N_average'];on_record(record)
-                    collect(build_program(condition,c,h),c['N_average'],batch,condition,consume)
     except Exception as original:
         try:cleanup(controller,c['roles'])
         except Exception as exc:raise ConnectionError(f'{kind} FPGA cleanup failed: {exc}; original: {original}') from exc

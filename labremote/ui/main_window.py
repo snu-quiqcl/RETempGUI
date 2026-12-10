@@ -146,6 +146,8 @@ class Window(ExperimentShellMixin,QtWidgets.QMainWindow):
         self.discovery_worker = DiscoveryWorker(self)
         self.discovery_worker.devices_found.connect(self._discovered)
         self.discovery_worker.failure.connect(self._discovery_error)
+        self.discovery_worker.devices_found.connect(lambda *_:self.equipment_timer.request())
+        self.discovery_worker.failure.connect(lambda *_:self.equipment_timer.request())
         self.discovery_worker.start()
         self.rescan_btn.clicked.connect(self._scan)
         add.clicked.connect(lambda:self.register_equipment(self.manual_family.currentText(),self.manual_name.text().strip()))

@@ -69,48 +69,41 @@ class MicromotionRunner(WorkflowTask):
         c=self.settings['settings']
         for eid,spec in (('L_IN',c['left']),('R_IN',c['right'])):
             for value in config.grid(spec):VoltageSet.from_values(w.config,{**baseline,eid:float(value)})
-        token=w.raw_device.acquire_control(w.configuration_id)
-        # Capture inside owning callback: cancellation after acquire must still release it.
-        self.session=dict(token=token,baseline=baseline,changed=False,configuration_id=w.configuration_id,
-                          configuration=w.config.as_dict())
-        w.control_token=token
-        # Re-snapshot after the lease closes the race with another client's write.
-        self.session['baseline']=dict(w.synchronize()['last_sent'])
-        self.renewed=time.monotonic()
+        self.session=dict(baseline=dict(w.synchronize()['last_sent']),changed=False,
+                          configuration_id=w.configuration_id,configuration=w.config.as_dict())
 
     def _renew(self, force=False):
-        if self.dac is not None and self.session and (force or time.monotonic()-self.renewed>=3):
-            def renew(w):
-                from labremote.runtime.jobs import CURRENT_JOB
-                w._check_cancelled(CURRENT_JOB.get())
-                return w.raw_device.renew_control(self.session['token'])
-            self._dac_call('RENEW',renew)
-            self.renewed=time.monotonic()
+        # Remote ownership is renewed only while a DAC request is executing.
+        pass
 
-    def _voltage(self,w,voltages):
+    def _voltage(self,w,voltages,*,restoring=False):
         if w.configuration_id!=self.session['configuration_id']:
             raise RuntimeError('DAC configuration changed during micromotion scan')
-        w.raw_device.renew_control(self.session['token'])
         state=VoltageSet.from_values(w.config,{**self.session['baseline'],
             'L_IN':float(voltages[0]),'R_IN':float(voltages[1])})
         self.session['changed']=True  # A failed transport may still have applied a write.
         # Only these two electrodes are transmitted; all other outputs are untouched.
-        return set_voltages(w,state,self.settings['settings']['use_ldac'],ManualTiming(),
-            electrode_ids=('L_IN','R_IN'))
+        try:
+            result=set_voltages(w,state,self.settings['settings']['use_ldac'],ManualTiming(),
+                electrode_ids=('L_IN','R_IN'))
+            if restoring:self.session['changed']=False
+            return result
+        except Exception as original:
+            if restoring:raise ConnectionError('DAC restoration unconfirmed: '+str(original)) from original
+            try:
+                baseline=VoltageSet.from_values(w.config,self.session['baseline'])
+                set_voltages(w,baseline,self.settings['settings']['use_ldac'],ManualTiming(),
+                    electrode_ids=('L_IN','R_IN'))
+                self.session['changed']=False
+            except Exception as restore_error:
+                raise ConnectionError('DAC restoration unconfirmed: '+str(restore_error)) from restore_error
+            raise
 
     def _finish_dac(self,w,restore):
-        session=self.session;error=None
-        try:
-            if restore and session['changed']:
-                self._voltage(w,[session['baseline']['L_IN'],session['baseline']['R_IN']])
-        except Exception as exc:error=exc
-        finally:
-            try:w.raw_device.release_control(session['token'])
-            except Exception as exc:error=error or exc
-            w.control_token=None
-            try:w.refresh()
-            except Exception as exc:error=error or exc
-        if error:raise RuntimeError('DAC restore/release unconfirmed: '+str(error)) from error
+        if restore and self.session['changed']:
+            try:self._voltage(w,[self.session['baseline']['L_IN'],self.session['baseline']['R_IN']],restoring=True)
+            except Exception as exc:raise ConnectionError('DAC restoration unconfirmed: '+str(exc)) from exc
+        w.refresh()
 
     def _settle(self,seconds):
         end=time.monotonic()+seconds
@@ -127,7 +120,9 @@ class MicromotionRunner(WorkflowTask):
         try:
             while not handle.done.wait(.1):
                 self.check();self._renew()
-            return self.call(handle)
+            result=self.call(handle)
+            self._acquisition_seconds=max(0.,handle.finished_at-handle.started_at)
+            return result
         except Exception:
             self.group.stop.set()
             # Never release DAC / return while FPGA is still acquiring.
@@ -136,16 +131,17 @@ class MicromotionRunner(WorkflowTask):
             raise
 
     def _point(self,c,raw,on_batch):
-        started=time.monotonic();hist=np.zeros(config.bins(c),dtype=np.int64);attempts=0
+        elapsed=0.;hist=np.zeros(config.bins(c),dtype=np.int64);attempts=0
         target=c['events']*c['batches'];accepted=0
         while accepted<target:
             self.check();self._renew()
-            remaining=c['timeout_s']-(time.monotonic()-started)
+            remaining=c['timeout_s']-elapsed
             if remaining<=0:raise RuntimeError('Point timeout: insufficient accepted RF-photon events')
             batch=self._acquire(dict(c,timeout_s=remaining),'correlation',min(30000,target-accepted),raw)
+            elapsed+=self._acquisition_seconds
             hist+=np.asarray(batch['histogram'],dtype=np.int64);attempts+=batch['attempts'];accepted+=batch['accepted']
-            on_batch(dict(histogram=hist.tolist(),accepted=accepted,attempts=attempts,elapsed_s=time.monotonic()-started))
-        result=dict(histogram=hist.tolist(),accepted=accepted,attempts=attempts,elapsed_s=time.monotonic()-started)
+            on_batch(dict(histogram=hist.tolist(),accepted=accepted,attempts=attempts,elapsed_s=elapsed))
+        result=dict(histogram=hist.tolist(),accepted=accepted,attempts=attempts,elapsed_s=elapsed)
         result['fit']=analysis.fit_histogram(hist,c)
         return result
 
@@ -181,10 +177,10 @@ class MicromotionRunner(WorkflowTask):
         checkpoint('Starting')
         try:
             if self.dac:
-                self._dac_call('RESERVE',self._begin_dac)
+                self._dac_call('SNAPSHOT',self._begin_dac)
                 report['dac_initial']=self.session['baseline'];report['dac_configuration']=self.session['configuration']
                 report['cleanup']='pending'
-                checkpoint('DAC reserved')
+                checkpoint('DAC initial voltages saved')
             with (folder/'raw_fifo.jsonl').open('w',encoding='utf-8') as raw:
                 if mode=='input':
                     report['rf_test']=self._acquire(c,'input',1,raw)
@@ -218,7 +214,8 @@ class MicromotionRunner(WorkflowTask):
             if self.session:
                 restore=mode!='apply' or error is not None or self.handle.cancelled()
                 try:
-                    self._dac_call('RESTORE_RELEASE',lambda w:self._finish_dac(w,restore),cleanup=True)
+                    if self.session['changed']:
+                        self._dac_call('RESTORE',lambda w:self._finish_dac(w,restore),cleanup=True)
                     report['cleanup']='restored' if restore else 'candidate_retained'
                 except Exception as exc:
                     report['cleanup']='failed';report['cleanup_error']=str(exc)

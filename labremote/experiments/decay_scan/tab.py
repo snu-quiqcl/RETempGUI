@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 """Four independent motor/Decay pages, using the existing experiment workspace."""
 from copy import deepcopy
 from pathlib import Path
@@ -69,7 +70,7 @@ class DecayScanTab(W.QWidget):
         self.start_btn=W.QPushButton('Start decay scan');self.stop_btn=W.QPushButton('Stop / save partial')
         self.open_btn=W.QPushButton('Open result');self.image_btn=W.QPushButton('Save view image')
         for button in (self.start_btn,self.stop_btn,self.open_btn,self.image_btn):actions.addWidget(button)
-        self.start_btn.clicked.connect(self.start);self.stop_btn.clicked.connect(lambda:self.worker.decay_scan_runners[self.number].cancel())
+        self.start_btn.clicked.connect(self.start);self.stop_btn.clicked.connect(lambda:self.api.stop_decay_scan(self.number))
         self.open_btn.clicked.connect(self.open_result);self.image_btn.clicked.connect(self.save_image)
         folder_row=W.QHBoxLayout();right.addLayout(folder_row)
         self.directory=W.QLineEdit(c['directory']);folder_row.addWidget(self.directory)
@@ -108,7 +109,7 @@ class DecayScanTab(W.QWidget):
         except Exception as exc:self.populate(c);self.status.setText('Settings load: '+str(exc))
         self.view_threshold.setValue(self._decay['DECAY_THRESHOLD'])
         worker.task_progress.connect(self.progress);worker.task_changed.connect(self.changed)
-        self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.controls);self.timer.start(500)
+        self.timer=ChangeRefresh(self);self.timer.timeout.connect(self.controls);self.timer.start(500)
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,scroll)
         self.settings_toggle.setChecked(True)
@@ -178,11 +179,11 @@ class DecayScanTab(W.QWidget):
         busy=(getattr(self.worker,'_fpga_owner',None) is not None or self.worker.has_requests() or any(t.running() for t in tuple(self.worker._background_tasks)))
         motors=[self.motor_api(a) for a in ('xyz' if self.z_enabled.isChecked() else 'xy')]
         ready=all(m is not None and m.worker.ps is not None and not m.worker.connection_error and not m.worker._closing and not any(t.running() for t in tuple(m.worker._background_tasks)) for m in motors)
-        self.start_btn.setEnabled(not busy and ready and self.worker.ps is not None and not self.worker.connection_error)
-        self.stop_btn.setEnabled(running);self.open_btn.setEnabled(not running)
-        for widget in (self.settings_panel,self.directory,self.folder_btn):widget.setEnabled(not running)
+        self.start_btn.setEnabled(ready and self.worker.ps is not None and not self.worker.connection_error)
+        self.stop_btn.setEnabled(running);self.open_btn.setEnabled(True)
+        for widget in (self.settings_panel,self.directory,self.folder_btn):widget.setEnabled(True)
         for key,box in self.fields.items():
-            if key.startswith('z_'):box.setEnabled(not running and self.z_enabled.isChecked())
+            if key.startswith('z_'):box.setEnabled(self.z_enabled.isChecked())
         self.maximum.setEnabled(self.data is not None and bool(self.data['complete'].any()))
         self.image_btn.setEnabled(self.data is not None)
 

@@ -11,19 +11,39 @@ SUPPORTED_FAMILIES = frozenset({'afg2105', 'windfreak', 'sg384', 'anapico', 'dds
 class DeviceAPI:
     def __init__(self, worker, channel=None, group=None):
         self.worker, self.channel, self.group = worker, channel, group
+        self._task_handles = {}
+
+    def _start_task(self,runner,*args,**kwargs):
+        handle=runner.start(*args,**kwargs)
+        handles=self._task_handles.setdefault(runner,[])
+        handles[:]=[h for h in handles if not h.done.is_set()]
+        handles.append(handle)
+        return handle
+
+    def _stop_task(self,runner):
+        if self.group is not None:return runner.cancel(self.group)
+        handles=self._task_handles.get(runner,[])
+        for handle in handles:handle.request_cancel()
+        if len(handles)>1:
+            from labremote.runtime.jobs import aggregate_handles
+            return aggregate_handles('STOP_'+runner.label,handles)
+        return handles[0] if handles else None
 
     def _submit(self, label, callback, *, arguments=None, write_guard=None):
         handle = ExecutionHandle(label, callback, self.group)
-        handle.arguments = dict(arguments or {})
+        from copy import deepcopy
+        handle.arguments = deepcopy(arguments or {})
         if getattr(self.group,'scan_number',None) is not None:
             handle.arguments.update(scan=self.group.scan_number,scan_run_id=self.group.task_run_id)
         handle.write_guard = write_guard
+        handle.critical_cleanup = bool(getattr(self.group,'critical_cleanup',False))
         from labremote.runtime.runner import OperationRunner
         OperationRunner.submit(self.worker, handle)
         return handle
 
     def connect(self, host, port, name):
-        return self._submit('CONNECT', lambda w: w.connect_device(host, port, name))
+        return self._submit('CONNECT', lambda w: w.connect_device(host, port, name),
+                            arguments=dict(host=host,port=port,name=name))
 
     def disconnect(self):
         self.worker.cancel_pending()
@@ -67,8 +87,7 @@ class DeviceAPI:
         return common[action](*args)
 
     def cancel(self):
-        self.worker.cancel_backgrounds()
-        self.worker.cancel_power_ramp()
+        self.worker.cancel_group(self.group)
 
 
 class WindfreakAPI(DeviceAPI):
@@ -191,7 +210,6 @@ class Devices:
             if self._fpga_id is not None and self._fpga_id != worker.name:
                 raise ValueError('A workflow can use only one FPGA: '+self._fpga_id)
             self._fpga_id=worker.name
-            if hasattr(worker,'reserve_fpga'):worker.reserve_fpga(self.group.owner)
         api=FPGAAPI(worker,group=self.group)
         api.workers=self._workers
         return api
@@ -358,13 +376,12 @@ class DDS4API(DeviceAPI):
 
 class DS1052EAPI(DeviceAPI):
     def start_waveform(self,channels=('CH1','CH2'),*,interval_s=1.0):
-        return self.worker.waveform_runner.start(channels,interval_s,self.group)
+        return self._start_task(self.worker.waveform_runner,channels,interval_s,self.group)
 
     def stop_waveform(self):
-        return self.worker.waveform_runner.cancel()
+        return self._stop_task(self.worker.waveform_runner)
 
     def cancel(self):
-        if self.worker.waveform_runner.running():return self.stop_waveform()
         return super().cancel()
 
     def configure_horizontal(self, time_scale_s, time_offset_s):
@@ -403,7 +420,7 @@ class MSO7054API(DS1052EAPI):
         return self._submit('IMPEDANCE', lambda w: configure_impedance(w.ps, channel, impedance))
 
     def start_waveform(self,channels=('CH1','CH2','CH3','CH4'),*,interval_s=1.0):
-        return self.worker.waveform_runner.start(channels,interval_s,self.group)
+        return self._start_task(self.worker.waveform_runner,channels,interval_s,self.group)
 
     def read_waveforms(self,channels=('CH1','CH2','CH3','CH4')):
         from labremote.operation.mso7054.read_waveforms import read_waveforms
@@ -442,12 +459,11 @@ class ThermotekAPI(DeviceAPI):
 
     def start_monitoring(self, *, interval_s=None):
         if interval_s is None:interval_s=load_rf_device_config('thermotek',self.worker.name)['acquisition']['interval_s']
-        return self.worker.waveform_runner.start((),interval_s,self.group)
+        return self._start_task(self.worker.waveform_runner,(),interval_s,self.group)
 
-    def stop_monitoring(self):return self.worker.waveform_runner.cancel()
+    def stop_monitoring(self):return self._stop_task(self.worker.waveform_runner)
 
     def cancel(self):
-        if self.worker.waveform_runner.running():return self.stop_monitoring()
         return super().cancel()
 
     def set_target(self, target):
@@ -500,15 +516,14 @@ class OSAAPI(DeviceAPI):
         return self._submit('SPECTRUM',lambda w:read_spectrum(w.ps),arguments={'waveform_run_id':getattr(self.group,'waveform_run_id',None)})
 
     def start_spectrum(self, *, interval_s=.3):
-        return self.worker.waveform_runner.start((),interval_s,self.group)
+        return self._start_task(self.worker.waveform_runner,(),interval_s,self.group)
 
     def stop_spectrum(self):
-        self.worker.waveform_runner.cancel()
+        self._stop_task(self.worker.waveform_runner)
         # This independent abort follows any in-flight request/readback in the FIFO.
         return OSAAPI(self.worker).abort()
 
     def cancel(self):
-        self.worker.waveform_runner.cancel()
         super().cancel()
         return OSAAPI(self.worker).abort()
 
@@ -539,15 +554,15 @@ class OSAAPI(DeviceAPI):
 
 class MDTAPI(DeviceAPI):
     def start_pid(self, osa, settings=None):
-        return self.worker.pid_runner.start(osa,settings or {},self.group)
+        return self._start_task(self.worker.pid_runner,osa,settings or {},self.group)
 
-    def stop_pid(self):return self.worker.pid_runner.cancel()
+    def stop_pid(self):return self._stop_task(self.worker.pid_runner)
 
     def update_pid(self, **changes):
-        # UI gain/target edits are controls for the existing PID, not a second
-        # execution that should claim the device from that PID.
-        group=self.group or getattr(self.worker.pid_runner,'group',None)
-        return DeviceAPI(self.worker,group=group)._submit('UPDATE_PID',lambda w:w.pid_runner.update_settings(changes),arguments=changes)
+        handles=self._task_handles.get(self.worker.pid_runner,[])
+        target=next((h.execution for h in reversed(handles) if not h.done.is_set()),None)
+        if target is None:raise ValueError('Start PID from this caller before updating its gains')
+        return DeviceAPI(self.worker,group=target.group)._submit('UPDATE_PID',lambda w:target.update_settings(changes),arguments=changes)
 
     def pid_step(self, axis, voltage, *, expected, max_delta, minimum, maximum, guard):
         from labremote.operation.mdt.pid_step import pid_step
@@ -589,10 +604,10 @@ class FPGAAPI(DeviceAPI):
         return scope(Profile(document), experiment)
 
     def run_phase_shifter(self, *, settings, directory=None):
-        return self.worker.phase_shifter_runner.start(settings,directory=directory,parent=self.group)
+        return self._start_task(self.worker.phase_shifter_runner,settings,directory=directory,parent=self.group)
 
     def run_phase_rabi(self, *, settings, directory=None):
-        return self.worker.phase_rabi_runner.start(settings,directory=directory,parent=self.group)
+        return self._start_task(self.worker.phase_rabi_runner,settings,directory=directory,parent=self.group)
 
     def hold_phase(self,phase_angle_deg,phase_outputs,calibration=None):
         from labremote.experiments.phase_shifter import hold
@@ -603,103 +618,103 @@ class FPGAAPI(DeviceAPI):
         return self._submit('PHASE_HOLD',lambda w:hold.apply(w.raw_device.controller,value,Cancellation()),arguments=value)
 
     def run_micromotion(self, *, settings, mode='scan', dac=None, directory=None, candidate=None):
-        return self.worker.micromotion_runner.start(settings=settings,mode=mode,
+        return self._start_task(self.worker.micromotion_runner,settings=settings,mode=mode,
             dac=getattr(dac,'worker',dac),directory=directory,candidate=candidate,parent=self.group)
 
     def run_secular_scan(self, *, settings, afg, directory=None):
-        return self.worker.secular_runner.start(settings=settings,afg=afg,directory=directory,parent=self.group)
+        return self._start_task(self.worker.secular_runner,settings=settings,afg=afg,directory=directory,parent=self.group)
 
-    def stop_secular_scan(self):return self.worker.secular_runner.cancel()
+    def stop_secular_scan(self):return self._stop_task(self.worker.secular_runner)
 
     def run_two_rf_compensation(self, *, settings, dac, rf, directory=None):
-        return self.worker.two_rf_runner.start(settings=settings,
+        return self._start_task(self.worker.two_rf_runner,settings=settings,
             dac=getattr(dac,'worker',dac),rf=getattr(rf,'worker',rf),
             directory=directory,parent=self.group)
 
     def stop_micromotion(self):
-        self.worker.two_rf_runner.cancel()
-        self.worker.secular_runner.cancel()
-        return self.worker.micromotion_runner.cancel()
+        self._stop_task(self.worker.two_rf_runner)
+        self._stop_task(self.worker.secular_runner)
+        return self._stop_task(self.worker.micromotion_runner)
 
     def run_decay(self,chamber,mode,*,settings=None,settings_file=None,directory=None):
-        return self.worker.decay_runner.start(chamber,mode,settings=settings,settings_file=settings_file,directory=directory,parent=self.group)
+        return self._start_task(self.worker.decay_runner,chamber,mode,settings=settings,settings_file=settings_file,directory=directory,parent=self.group)
 
-    def stop_decay(self):return self.worker.decay_runner.cancel()
+    def stop_decay(self):return self._stop_task(self.worker.decay_runner)
 
     def run_decay_scan(self,x_motor,y_motor,settings,*,z_motor=None):
         number=settings.get('scan')
         if type(number) is not int or number not in self.worker.decay_scan_runners:
             raise ValueError('Decay Scan must be 1, 2, 3 or 4')
-        return self.worker.decay_scan_runners[number].start(x_motor,y_motor,settings,self.group,z_motor=z_motor)
+        return self._start_task(self.worker.decay_scan_runners[number],x_motor,y_motor,settings,self.group,z_motor=z_motor)
 
     def stop_decay_scan(self,number):
         if type(number) is not int or number not in self.worker.decay_scan_runners:
             raise ValueError('Decay Scan must be 1, 2, 3 or 4')
-        return self.worker.decay_scan_runners[number].cancel()
+        return self._stop_task(self.worker.decay_scan_runners[number])
 
     def run_hom(self,*,settings=None,settings_file=None,directory=None):
-        return self.worker.hom_runner.start(settings=settings,settings_file=settings_file,directory=directory,parent=self.group)
+        return self._start_task(self.worker.hom_runner,settings=settings,settings_file=settings_file,directory=directory,parent=self.group)
 
-    def stop_hom(self):return self.worker.hom_runner.cancel()
+    def stop_hom(self):return self._stop_task(self.worker.hom_runner)
 
     def run_g2(self,*,settings=None,settings_file=None,directory=None):
         return self.worker.g2_runner.start(settings=settings,settings_file=settings_file,directory=directory,parent=self.group)
 
-    def stop_g2(self):return self.worker.g2_runner.cancel()
+    def stop_g2(self):return self._stop_task(self.worker.g2_runner)
 
     def run_ion_check(self,*,settings=None,mode='workflow',directory=None,workers=None):
-        return self.worker.ion_check_runner.start(settings=settings,mode=mode,directory=directory,
+        return self._start_task(self.worker.ion_check_runner,settings=settings,mode=mode,directory=directory,
             workers=workers if workers is not None else getattr(self,'workers',None),parent=self.group)
 
-    def stop_ion_check(self):return self.worker.ion_check_runner.cancel()
+    def stop_ion_check(self):return self._stop_task(self.worker.ion_check_runner)
 
     def run_entanglement(self,*,settings=None,settings_file=None,directory=None):
-        return self.worker.entanglement_runner.start(settings=settings,settings_file=settings_file,directory=directory,parent=self.group)
+        return self._start_task(self.worker.entanglement_runner,settings=settings,settings_file=settings_file,directory=directory,parent=self.group)
 
-    def stop_entanglement(self):return self.worker.entanglement_runner.cancel()
+    def stop_entanglement(self):return self._stop_task(self.worker.entanglement_runner)
 
     def run_entanglement_no_mirror(self,*,settings=None,settings_file=None,directory=None):
-        return self.worker.entanglement_no_mirror_runner.start(settings=settings,settings_file=settings_file,directory=directory,parent=self.group)
+        return self._start_task(self.worker.entanglement_no_mirror_runner,settings=settings,settings_file=settings_file,directory=directory,parent=self.group)
 
-    def stop_entanglement_no_mirror(self):return self.worker.entanglement_no_mirror_runner.cancel()
+    def stop_entanglement_no_mirror(self):return self._stop_task(self.worker.entanglement_no_mirror_runner)
 
 
     def run_initialization(self,chamber,*,settings=None,settings_file=None,directory=None):
-        return self.worker.initialization_runner.start(chamber,settings=settings,settings_file=settings_file,directory=directory,parent=self.group)
+        return self._start_task(self.worker.initialization_runner,chamber,settings=settings,settings_file=settings_file,directory=directory,parent=self.group)
 
-    def stop_initialization(self):return self.worker.initialization_runner.cancel()
+    def stop_initialization(self):return self._stop_task(self.worker.initialization_runner)
 
     def run_spin_echo(self,chamber,*,settings=None,settings_file=None,directory=None,frequency_hz=None):
-        return self.worker.spin_echo_runner.start(chamber,settings=settings,settings_file=settings_file,directory=directory,frequency_hz=frequency_hz,parent=self.group)
+        return self._start_task(self.worker.spin_echo_runner,chamber,settings=settings,settings_file=settings_file,directory=directory,frequency_hz=frequency_hz,parent=self.group)
 
-    def stop_spin_echo(self):return self.worker.spin_echo_runner.cancel()
+    def stop_spin_echo(self):return self._stop_task(self.worker.spin_echo_runner)
 
     def run_ramsey(self,chamber,*,settings=None,settings_file=None,directory=None,frequency_hz=None):
-        return self.worker.ramsey_runner.start(chamber,settings=settings,settings_file=settings_file,directory=directory,frequency_hz=frequency_hz,parent=self.group)
+        return self._start_task(self.worker.ramsey_runner,chamber,settings=settings,settings_file=settings_file,directory=directory,frequency_hz=frequency_hz,parent=self.group)
 
-    def stop_ramsey(self):return self.worker.ramsey_runner.cancel()
+    def stop_ramsey(self):return self._stop_task(self.worker.ramsey_runner)
 
     def run_spam(self,chamber=None,*,settings=None,settings_file=None,directory=None,frequency_hz=None):
-        return self.worker.spam_runner.start(chamber,settings=settings,settings_file=settings_file,directory=directory,frequency_hz=frequency_hz,parent=self.group)
+        return self._start_task(self.worker.spam_runner,chamber,settings=settings,settings_file=settings_file,directory=directory,frequency_hz=frequency_hz,parent=self.group)
 
-    def stop_spam(self):return self.worker.spam_runner.cancel()
+    def stop_spam(self):return self._stop_task(self.worker.spam_runner)
 
     def run_spam_scan(self, *, settings, workers, directory=None):
-        return self.worker.spam_scan_runner.start(settings, workers, directory=directory, parent=self.group)
+        return self._start_task(self.worker.spam_scan_runner,settings, workers, directory=directory, parent=self.group)
 
-    def stop_spam_scan(self):return self.worker.spam_scan_runner.cancel()
+    def stop_spam_scan(self):return self._stop_task(self.worker.spam_scan_runner)
 
     def run_rabi(self,chamber,*,settings=None,settings_file=None,directory=None,frequency_hz=None):
-        return self.worker.rabi_runner.start(chamber,settings=settings,settings_file=settings_file,directory=directory,frequency_hz=frequency_hz,parent=self.group)
+        return self._start_task(self.worker.rabi_runner,chamber,settings=settings,settings_file=settings_file,directory=directory,frequency_hz=frequency_hz,parent=self.group)
 
-    def stop_rabi(self):return self.worker.rabi_runner.cancel()
+    def stop_rabi(self):return self._stop_task(self.worker.rabi_runner)
 
     def run_fluorescence(self,chamber,*,settings=None,settings_file=None,mapping_file=None,directory=None):
         """Shared UI/workflow entry point; frozen settings, EA/EC results routed by run ID."""
-        return self.worker.fluorescence_runner.start(chamber,settings=settings,settings_file=settings_file,
+        return self._start_task(self.worker.fluorescence_runner,chamber,settings=settings,settings_file=settings_file,
             mapping_file=mapping_file,directory=directory,parent=self.group)
 
-    def stop_fluorescence(self):return self.worker.fluorescence_runner.cancel()
+    def stop_fluorescence(self):return self._stop_task(self.worker.fluorescence_runner)
 
     def run_sequence_file(self, path, *, parameters=None, timeout_s=30., max_rows=4096):
         """Run a trusted builder file on the local FPGA worker, never a new serial connection."""
@@ -707,23 +722,21 @@ class FPGAAPI(DeviceAPI):
         from labremote.operation.fpga.run_sequence_file import run_sequence_file
         request=validate_request(path,parameters,timeout_s,max_rows)
         def execute(w):
-            if w.waveform_runner.running() or any(r.running() for r in w.scan_runners.values()):
-                raise RuntimeError('Stop FPGA repeat measurement / motor scans before running a sequence file')
             return run_sequence_file(w.ps,request)
         return self._submit('RUN_SEQUENCE_FILE',execute,arguments=request)
 
     def start_scan(self, x_motor, y_motor, settings=None, *, z_motor=None):
         settings=dict(settings or {});number=settings.get('scan',1)
         if type(number) is not int or number not in self.worker.scan_runners:raise ValueError('Scan must be 1, 2, 3 or 4')
-        return self.worker.scan_runners[number].start(x_motor,y_motor,settings,self.group,z_motor=z_motor)
+        return self._start_task(self.worker.scan_runners[number],x_motor,y_motor,settings,self.group,z_motor=z_motor)
 
     def stop_scan(self, scan=None):
         if scan is None:
             from labremote.runtime.jobs import aggregate_handles
-            handles=[runner.cancel() for runner in self.worker.scan_runners.values() if runner.running()]
+            handles=[h for runner in self.worker.scan_runners.values() if (h:=self._stop_task(runner)) is not None]
             return aggregate_handles('STOP_SCANS',handles)
         if type(scan) is not int or scan not in self.worker.scan_runners:raise ValueError('Scan must be 1, 2, 3 or 4')
-        return self.worker.scan_runners[scan].cancel()
+        return self._stop_task(self.worker.scan_runners[scan])
 
     def connect_serial(self, port, name=None):
         return self.connect(port,0,name or self.worker.profile.device_id)
@@ -753,19 +766,18 @@ class FPGAAPI(DeviceAPI):
 
     def start_count_tracking(self, channel=0, exposure_ms=100, average=1, *, interval_s=.5):
         channel = self._counter_channel(channel)
-        return self.worker.waveform_runner.start((channel,exposure_ms,average),interval_s,self.group)
+        return self._start_task(self.worker.waveform_runner,(channel,exposure_ms,average),interval_s,self.group)
 
     def measure_repeated(self, selection):
         return self.measure_counts(*selection) if len(selection)==3 else self.measure(*selection)
 
     def start_measurement(self, channel=0, exposure_ms=100, *, interval_s=.5):
         channel = self._counter_channel(channel)
-        return self.worker.waveform_runner.start((channel,exposure_ms),interval_s,self.group)
+        return self._start_task(self.worker.waveform_runner,(channel,exposure_ms),interval_s,self.group)
 
-    def stop_measurement(self):return self.worker.waveform_runner.cancel()
+    def stop_measurement(self):return self._stop_task(self.worker.waveform_runner)
 
     def cancel(self):
-        self.worker.waveform_runner.cancel()
         return super().cancel()
 
 

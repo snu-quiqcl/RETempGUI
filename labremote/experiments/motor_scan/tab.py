@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.devices.fpga.mapping import bound_methods
 """Four scan runners share the FPGA operation FIFO only while measuring."""
 from pathlib import Path
@@ -108,7 +109,7 @@ class MotorScanTab(QtWidgets.QWidget):
         settings.addWidget(note)
         self.config_widgets=[self.load_btn,self.z_enabled,self.channel,self.directory,browse,*self.fields.values()]
         worker.task_progress.connect(self.progress);worker.task_changed.connect(self.changed)
-        self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(1000);self.tick()
+        self.timer=ChangeRefresh(self);self.timer.timeout.connect(self.tick);self.timer.start(1000);self.tick()
         # Keep acquisition actions/results visible while the entire settings column hides.
         settings.removeItem(line);root.addLayout(line)
         root.removeWidget(self.settings_panel)
@@ -189,7 +190,7 @@ class MotorScanTab(QtWidgets.QWidget):
 
     @staticmethod
     def reserved(api):
-        return any(task.running() for task in tuple(api.worker._background_tasks))
+        return False  # Operations are serialized by the motor FIFO.
 
     def tick(self):
         for axis,label in self.position_labels.items():
@@ -203,11 +204,6 @@ class MotorScanTab(QtWidgets.QWidget):
                 label.setText(f"{position*self.scales[axis+'_um_per_unit']:.3f}"+(' (last)' if age>3 else ''))
                 label.setToolTip(f'Last readback: {age:.1f} s ago')
             else:label.setText('Unavailable')
-            # Reuse scan move readbacks; never inject polling into an active scan.
-            if self.isVisible() and not self.reserved(api) and not api.worker.has_requests():
-                  from labremote.runtime.auto_monitor import AUTO_MONITOR
-                  from labremote.runtime.io import acquire
-                  AUTO_MONITOR.request(api.worker,('MONITOR status',lambda w:acquire(w.ps.status)))
         if self.manual_move is not None and self.manual_move.done.is_set():
             self.status.setText(str(self.manual_move.error) if self.manual_move.error else self.manual_label)
             self.manual_move=None
@@ -218,29 +214,26 @@ class MotorScanTab(QtWidgets.QWidget):
         motors=[self.motor_api(a) for a in ('xyz' if self.z_enabled.isChecked() else 'xy')]
         moving=self.manual_move is not None and not self.manual_move.done.is_set()
         ready=all(self.available(api) and not self.reserved(api) for api in motors)
-        self.start_btn.setEnabled(not running and not moving and ready and self.worker.ps is not None)
+        self.start_btn.setEnabled(ready and self.worker.ps is not None)
         self.stop_btn.setEnabled(running or moving)
         max_axes='xyz' if self.z_values else 'xy'
         max_apis=[self.motor_api(a) for a in max_axes]
-        self.goto_max_btn.setEnabled(not running and not moving and self.data is not None and bool(np.isfinite(self.data).any()) and all(self.available(a) and not self.reserved(a) for a in max_apis))
-        for field in self.config_widgets:field.setEnabled(not running)
-        for key in ('z_start_um','z_stop_um','z_step_um'):self.fields[key].setEnabled(not running and self.z_enabled.isChecked())
+        self.goto_max_btn.setEnabled(self.data is not None and bool(np.isfinite(self.data).any()) and all(self.available(a) and not self.reserved(a) for a in max_apis))
+        for field in self.config_widgets:field.setEnabled(True)
+        for key in ('z_start_um','z_stop_um','z_step_um'):self.fields[key].setEnabled(self.z_enabled.isChecked())
         z=self.motor_api('z')
         # A periodic STATUS request must not lock manual movement: MOVE queues behind it.
-        can_move=not running and not moving and self.available(z) and not self.reserved(z)
-        self.z_target.setEnabled(not running and not moving);self.move_z_btn.setEnabled(can_move)
+        can_move=self.available(z)
+        self.z_target.setEnabled(True);self.move_z_btn.setEnabled(can_move)
 
     def move_z(self):
         try:
             api=self.motor_api('z')
-            if not self.available(api) or self.reserved(api) or self.worker.scan_runners[self.number].running():
-                raise RuntimeError('Connect Z motor and stop its scan before moving')
-            if self.manual_move is not None and not self.manual_move.done.is_set():return
+            if not self.available(api):
+                raise RuntimeError('Connect Z motor before moving')
             self.manual_label='Z move completed'
             target=self.z_target.value()/self.scales['z_um_per_unit']
             def move(worker):
-                # Recheck at execution, in case a workflow claimed the motor after the click.
-                if self.reserved(api):raise RuntimeError('Z motor belongs to an active workflow')
                 from labremote.operation.motors.move import move
                 return move(worker.ps,target)
             self.manual_move=api._submit('MOVE',move)

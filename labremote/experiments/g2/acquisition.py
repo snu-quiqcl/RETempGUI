@@ -1,3 +1,4 @@
+from labremote.runtime.errors import AcquisitionTimeout
 """Strict FIFO batches; preserve all external outputs and control mode."""
 import time
 from labremote.runtime.errors import OperationCancelled
@@ -71,7 +72,7 @@ def run(controller, c, cancelled, on_rows, on_batch, on_cleanup=lambda status: N
             while True:
                 check()
                 if time.monotonic() - start > c['timeout_s']:
-                    raise TimeoutError('g2 batch timeout')
+                    raise AcquisitionTimeout('g2 batch timeout')
                 status = device.sequencer_running_status()
                 if status not in ('running', 'stopped'):
                     raise ValueError('Invalid g2 sequencer status')
@@ -79,7 +80,7 @@ def run(controller, c, cancelled, on_rows, on_batch, on_cleanup=lambda status: N
                 while available:
                     check()
                     if time.monotonic() - start > c['timeout_s']:
-                        raise TimeoutError('g2 FIFO timeout')
+                        raise AcquisitionTimeout('g2 FIFO timeout')
                     size = min(available, 256)
                     part = device.read_fifo_data(size)
                     on_rows(batch, part)

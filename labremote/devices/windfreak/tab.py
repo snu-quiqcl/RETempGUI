@@ -1,5 +1,7 @@
 """Windfreak tab: InstrumentServer client component."""
 from __future__ import annotations
+from labremote.ui.change_refresh import OnConnected, ChangeRefresh
+from labremote.ui.change_refresh import ChangeRefresh
 from labremote.api.devices import device_api
 
 import math
@@ -278,10 +280,10 @@ class WindfreakTab(QtWidgets.QWidget):
         warning.setWordWrap(True)
         base.addWidget(warning)
         base.addStretch(1)
-        self.timer = QtCore.QTimer(self)
+        self.timer = OnConnected(self)
         self.timer.setInterval(60000)
         self.timer.timeout.connect(self._poll)
-        self.stale_timer = QtCore.QTimer(self)
+        self.stale_timer = ChangeRefresh(self)
         self.stale_timer.setInterval(1000)
         self.stale_timer.timeout.connect(self._update_buttons)
         self.stale_timer.start()
@@ -300,15 +302,15 @@ class WindfreakTab(QtWidgets.QWidget):
         self._update_buttons()
 
     def _update_buttons(self):
-        active = self.connected and not self.busy
+        active = self.connected
         self.stop_ramp_btn.setEnabled(self.ramping)
-        self.ramp_dwell.setEnabled(not self.busy)
+        self.ramp_dwell.setEnabled(True)
         writable = active
         if not self.latest:
             for row in self.rows.values():
                 row['on'].setStyleSheet(RF_INACTIVE_STYLE)
                 row['on'].setText('RF ON (unknown)')
-        self.connect_btn.setEnabled(not self.busy and not self.connected)
+        self.connect_btn.setEnabled(not self.connected)
         self.disconnect_btn.setEnabled(active)
         self.refresh_btn.setEnabled(active)
         self.set_external_btn.setEnabled(writable)

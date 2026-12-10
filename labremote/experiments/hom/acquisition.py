@@ -1,3 +1,4 @@
+from labremote.runtime.errors import AcquisitionTimeout
 """Exclusive acquisition, strict FIFO protocol and unconditional output cleanup."""
 import threading
 import time
@@ -81,13 +82,13 @@ def run(controller, c, cancelled, on_rows, on_batch, on_cleanup=lambda status: N
                 rows=[]; start=time.perf_counter(); deadline=start+c['timeout_s']
                 while True:
                     check()
-                    if time.perf_counter()>deadline:raise TimeoutError('HOM batch timeout')
+                    if time.perf_counter()>deadline:raise AcquisitionTimeout('HOM batch timeout')
                     status=timed('status_poll',d.sequencer_running_status)
                     if status not in ('running','stopped'):raise ValueError('Invalid sequencer status')
                     available=timed('status_poll',length)
                     while available:
                         check()
-                        if time.perf_counter()>deadline:raise TimeoutError('HOM FIFO timeout')
+                        if time.perf_counter()>deadline:raise AcquisitionTimeout('HOM FIFO timeout')
                         size=min(available,500); values=timed('fifo_read',d.read_fifo_data,size)
                         received_at=stamp(); record['last_fifo_received_at']=received_at
                         if record['first_fifo_received_at'] is None:record['first_fifo_received_at']=received_at

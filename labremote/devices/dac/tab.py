@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 """EA/EC chip-trap controls. UI never opens USB or calculates DAC codes."""
 from labremote.configuration.dac import resolve_configuration_path
 from labremote.configuration.paths import CONFIG_ROOT
@@ -120,7 +121,7 @@ class DACPanel(W.QWidget):
         self.worker.task_progress.connect(self.progress)
         self.worker.failure.connect(lambda action,msg:self.report(action+': '+msg))
         self.worker.busy_changed.connect(self.busy)
-        self.timer=QtCore.QTimer(self);self.timer.setInterval(250);self.timer.timeout.connect(self.tick);self.timer.start()
+        self.timer=ChangeRefresh(self);self.timer.setInterval(250);self.timer.timeout.connect(self.tick);self.timer.start()
         self.worker.start();self.busy(False)
 
     def button(self,layout,text,callback):
@@ -133,24 +134,25 @@ class DACPanel(W.QWidget):
 
     def report(self,text):self.status.setText(text);self.log_message.emit(self.name+' · '+text)
 
-    def watch(self,handle):self.handle=handle;return handle
+    def watch(self,handle):
+        if not hasattr(self,'handles'):self.handles={}
+        self.handles[handle.request_id]=handle
+        self.handle=handle
+        self.timer.request()
+        return handle
 
     def tick(self):
-        self.worker.ui_alive=time.monotonic()
-        if self.handle and self.handle.done.is_set():
-            handle=self.handle;self.handle=None
+        for key,handle in tuple(getattr(self,'handles',{}).items()):
+            if not handle.done.is_set():continue
+            self.handles.pop(key,None)
+            if self.handle is handle:self.handle=None
             if handle.error:self.report(str(handle.error))
             else:
-                result=handle.result or {};self.report(handle.action+(' · transmission completed (not measured)' if handle.action in ('DAC_APPLY','DAC_STEP','DAC_INITIALIZE','DAC_SEQUENCE') else ' completed'))
+                result=handle.result or {}
+                self.report(handle.action+' completed (last sent, not measured)')
                 if result.get('result'):self.accept_state(result['result'])
                 if handle.action=='DAC_STEP' and self.last_sent:self.set_draft(VoltageSet.from_values(self.config,self.last_sent))
-            self.busy(self.worker.has_requests())
-
-        now=time.monotonic()
-        if self.connected and not self.worker.connection_error and not self.worker.has_requests() and now-getattr(self,'_last_poll',0)>=2:
-            self._last_poll=now
-            from labremote.runtime.auto_monitor import AUTO_MONITOR
-            AUTO_MONITOR.request(self.worker,('MONITOR DAC status',lambda w:w.refresh()))
+        self.busy(self.worker.has_requests())
 
     def connect_dac(self):
         host,port=self.endpoint_provider() if self.endpoint_provider else (self.host,self.port)
@@ -184,14 +186,14 @@ class DACPanel(W.QWidget):
         self._busy=value
         state=self.worker.description or {}
         reserved=bool(state.get('control_busy'))
-        ready=self.connected and bool(state.get('ready')) and not reserved
-        for w in (self.apply_button,self.quick_box):w.setEnabled(ready and not value)
-        self.initialize_button.setEnabled(self.connected and not value and not reserved)
-        self.recover_button.setEnabled(self.connected and not value and not reserved and bool(state.get("faulted")))
-        self.reload_button.setEnabled(not value)
-        self.connect_button.setEnabled(not value);self.disconnect_button.setEnabled(self.connected and not value)
-        self.sequence_tab.start_button.setEnabled(ready and not value)
-        self.sequence_tab.stop_button.setEnabled(value)
+        ready=self.connected and bool(state.get('ready'))
+        for w in (self.apply_button,self.quick_box):w.setEnabled(ready)
+        self.initialize_button.setEnabled(self.connected)
+        self.recover_button.setEnabled(self.connected and bool(state.get("faulted")))
+        self.reload_button.setEnabled(True)
+        self.connect_button.setEnabled(True);self.disconnect_button.setEnabled(self.connected)
+        self.sequence_tab.start_button.setEnabled(ready)
+        self.sequence_tab.stop_button.setEnabled(any(not h.done.is_set() for h in self.sequence_tab.handles))
         self.update_connection_colors()
 
     def update_connection_colors(self):
@@ -260,16 +262,13 @@ class DACPanel(W.QWidget):
         self.watch(self.api.initialize(values,use_ldac=self.ldac.isChecked()))
 
     def apply(self):
-        if self._busy:raise RuntimeError('DAC busy')
         state=self.draft();self.watch(self.api.apply(state.by_id,use_ldac=self.ldac.isChecked(),manual_timing=self.manual_timing.as_dict(),name=state.name,notes=state.notes))
 
     def set_channel(self,electrode):
-        if self._busy:raise RuntimeError('DAC busy')
         field=self.editors[electrode];field.interpretText()
         self.watch(self.api.set_voltage(electrode,field.value(),use_ldac=self.ldac.isChecked()))
 
     def quick(self,direction,**target):
-        if self._busy:raise RuntimeError('DAC busy')
         self.watch(self.api.step(self.draft().by_id,self.step.value(),direction,use_ldac=self.ldac.isChecked(),manual_timing=self.manual_timing.as_dict(),**target))
 
     def restore_sent(self):
@@ -387,7 +386,8 @@ class DACSequence(W.QWidget):
         self.hold=spin(.1,0,86400,5);options.addWidget(W.QLabel('New row Hold (s)'));options.addWidget(self.hold)
         row=W.QHBoxLayout();root.addLayout(row)
         self.start_button=owner.button(row,'Start sequence',self.start)
-        self.stop_button=owner.button(row,'Stop',owner.api.cancel)
+        self.handles=[]
+        self.stop_button=owner.button(row,'Stop',self.stop)
         self.progress=W.QLabel('Idle');row.addWidget(self.progress,1)
         root.addWidget(W.QLabel('Client executes rows. Stop prevents the next row; an in-flight call may finish. Last output is retained.'))
         self.log=W.QPlainTextEdit();self.log.setReadOnly(True);self.log.setMaximumBlockCount(1000);self.log.setMaximumHeight(130);root.addWidget(self.log)
@@ -448,4 +448,9 @@ class DACSequence(W.QWidget):
         path,_=W.QFileDialog.getSaveFileName(self,'Save sequence',str(self.owner.sequence_folder/(self.owner.config.device+'_sequence.csv')),'CSV (*.csv);;JSON (*.json)')
         if path:save_sequence(path,seq)
     def start(self):
-        self.owner.watch(self.owner.api.run_sequence(self.sequence(),sequence_options=dict(reuse_spi_config=self.reuse.isChecked(),pre_ldac_ms=self.pre_ldac.value())))
+        handle=self.owner.api.run_sequence(self.sequence(),sequence_options=dict(reuse_spi_config=self.reuse.isChecked(),pre_ldac_ms=self.pre_ldac.value()))
+        self.handles[:]=[h for h in self.handles if not h.done.is_set()]
+        self.handles.append(handle);self.owner.watch(handle)
+
+    def stop(self):
+        for handle in self.handles:handle.request_cancel()

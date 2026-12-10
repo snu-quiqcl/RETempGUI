@@ -46,7 +46,7 @@ class DecayPlot:
             self.probability_lines.append(self.probability_axis.plot([],[],':',lw=1.4,color=colors[i])[0])
         titles=['1  Accumulated decay','2  Latest batch decay','3  Accumulated pulse + 5 clocks','4  Latest batch pulse + 5 clocks','5  Decay totals per batch','6  Pulse totals per batch']
         for k,axis in enumerate(self.axes):
-            axis.set(title=titles[k],xlabel='PMT − SYNC (ns)' if k<4 else 'Batch',ylabel='Counts / bin' if k<4 else 'Counts')
+            axis.set(title=titles[k],xlabel='PMT - SYNC (ns)' if k<4 else 'Batch',ylabel='Counts / bin' if k<4 else 'Counts')
             axis.grid(True,alpha=.25);axis.legend(fontsize=7)
         self.probability_axis.set_ylabel('Counts / trials (%) · dotted')
         start=c['DECAY_THRESHOLD']*BIN_NS;lower=c['SIGNAL_THRESHOLD']*BIN_NS

@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import ChangeRefresh
 """Experiment home and equipment selection. Device APIs and workflow semantics stay unchanged."""
 from collections import deque
 from copy import deepcopy
@@ -75,7 +76,9 @@ class ExperimentShellMixin:
         self.device_tabs.addTab(self.queue_monitor,'Queue Monitor')
         self.monitor_tab=MonitorDashboard(lambda:self.family_tabs,self)
         self.device_tabs.addTab(self.monitor_tab,'Monitor');self.device_tabs.setCurrentWidget(self.home)
-        self.equipment_timer=QtCore.QTimer(self);self.equipment_timer.setInterval(200);self.equipment_timer.timeout.connect(self.refresh_experiment_home);self.equipment_timer.start()
+        self.equipment_timer=ChangeRefresh(self);self.equipment_timer.setInterval(200);self.equipment_timer.timeout.connect(self.refresh_experiment_home);self.equipment_timer.start()
+        self.queue_tab.state_changed.connect(lambda *_:self.equipment_timer.request())
+        self.workflow_tab.idle.connect(self.equipment_timer.request)
         self._bind_oven_names(self.equipment_profile)
         for entry in self.equipment_profile['devices']:
             if entry['enabled'] or entry['family'] in ('oven_psu','oven_relay'):self.ensure_equipment(entry)
@@ -243,10 +246,10 @@ class ExperimentShellMixin:
         if self._discovery_pending:
             self.shell_message.setText('서버 장비 목록 조회가 끝난 뒤 연결하세요.');return
         if group=='FPGA':self.open_local_fpga();return
-        if self._closing or self.workflows_running() or self.active_experiment_tasks():self.shell_message.setText('실행 중인 작업 종료 후 연결하세요.');return
+        if self._closing:return
         if self.connection_queue or self.connection_handle is not None:return
         self.connection_queue=deque(e for e in self.selected_equipment(group) if e['family']!='fpga');self.shell_message.setText('선택한 장비를 순서대로 연결합니다. 실패한 장비는 재연결 버튼으로 다시 시도하세요.')
-        self.pump_connections()
+        self.pump_connections();self.refresh_experiment_home()
 
     def connect_equipment_entry(self,entry):
         from .discovered_equipment import AUTO_FAMILIES
@@ -280,19 +283,14 @@ class ExperimentShellMixin:
                 if flip.selected.findText(name)<0:flip.selected.addItem(name)
                 if flip.routing.available_names is not None:flip.routing.available_names.add(name)
             self.connection_handle=self.connection_entry=None
-        if self.workflows_running() or self.active_experiment_tasks():
-            self.connection_queue.clear();return
         while self.connection_queue:
             entry=self.connection_queue.popleft();key=(entry['family'],entry['name'])
             if self.equipment_connected(entry):continue
-            if self.worker_busy(self.equipment_worker(entry)):
-                self.profile_errors[key]='장비 작업 중 · 완료 후 재연결';continue
             try:
                 self.profile_errors.pop(key,None);self.connection_entry=entry;self.connection_handle=self.connect_equipment_entry(entry);return
             except Exception as exc:self.profile_errors[key]=str(exc);self.connection_entry=None
 
     def disconnect_equipment(self):
-        if self.workflows_running() or self.active_experiment_tasks():self.shell_message.setText('작업 중단 / 종료 정리 완료 후 연결을 해제하세요.');return
         self.connection_queue.clear()
         if self.connection_handle is not None and not self.connection_handle.done.is_set():self.shell_message.setText('현재 연결 요청 완료 후 다시 연결 해제하세요.');return
         seen=set()
@@ -300,7 +298,6 @@ class ExperimentShellMixin:
             worker=panel.worker
             if id(worker) in seen:continue
             seen.add(id(worker))
-            if self.worker_busy(worker):continue
             if worker is self.ccd_tab.worker:
                 if worker.available:self.ccd_tab.api.disconnect()
             elif getattr(worker,'ps',None) is not None:DeviceAPI(worker).disconnect()
@@ -340,10 +337,10 @@ class ExperimentShellMixin:
             from labremote.runtime.auto_monitor import AUTO_MONITOR, endpoint
             if any((w:=self.equipment_worker(e)) is not None and endpoint(w) in AUTO_MONITOR.blocked for e in entries):
                 label.setText(label.text()+' · 자동 조회 중지 (연결 해제 후 재연결)')
-            self.group_buttons[group].setEnabled(bool(entries) and not busy and not active)
+            self.group_buttons[group].setEnabled(bool(entries) and not busy)
         connected_total=sum(self.equipment_connected(e) for e in selected)
         connection_color(self.connect_all_button, 'connected' if selected and connected_total==len(selected) else 'partial' if connected_total else 'disconnected')
-        self.connect_all_button.setEnabled(bool(selected) and not busy and not active);self.disconnect_all_button.setEnabled(not active and not busy)
+        self.connect_all_button.setEnabled(bool(selected) and not busy);self.disconnect_all_button.setEnabled(not busy)
         self.profile_label.setText(self.equipment_profile['name']+(' *' if self.profile_dirty else ''));self.profile_label.setToolTip(str(self.profile_path or '저장되지 않은 구성'))
         self.profile_buttons[0].setEnabled(self.selection_editable());self.profile_buttons[1].setEnabled(self.selection_editable())
         self.activity_label.setText('연결 중: '+self.connection_entry['name'] if self.connection_entry else 'Workflow 실행 중' if self.workflows_running() else '실행 중: '+', '.join(t.label for t in self.active_experiment_tasks()) if self.active_experiment_tasks() else '대기 중')

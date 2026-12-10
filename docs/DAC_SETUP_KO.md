@@ -77,10 +77,10 @@ FPGA SPI 완료 응답 및 DAC readback은 현재 구현하지 않습니다.
 클라이언트의 값 검증은 사용자 오류 조기 검출용이며 DAC 코드는 전송하지 않습니다.
 sequence는 worker thread에서 행별로 실행하며 hold는 응답 수신 후부터 시작합니다.
 RPC와 UART 처리 시간이 추가되므로 정밀한 출력 주기는 보장하지 않습니다.
-Stop·종료·UI heartbeat 중단은 다음 행을 막고 마지막 출력을 유지합니다.
+Stop·종료는 다음 행을 막고 마지막 출력을 유지합니다. 화면 heartbeat는 실행 조건으로 사용하지 않습니다.
 진행 중인 원격 호출을 중간에 취소하거나 출력을 OFF하는 기능은 아닙니다.
 단절된 클라이언트를 위해 서버가 sequence를 계속 실행하는 기능은 없습니다.
-다른 클라이언트의 전압 변경은 행 사이에 들어올 수 있습니다.
+동일 클라이언트의 다른 요청은 장비 FIFO에서 기다립니다. 서버 제어 lease는 한 요청의 sequence와 hold 전체에 걸쳐 유지하며 worker가 갱신합니다. Ion Check와 micromotion은 실험 전체 동안 lease를 유지하지 않습니다.
 
 일반 UI Disconnect는 그 클라이언트 연결만 닫습니다. 서버 USB와 출력은 유지합니다.
 드라이버 disconnect()는 USB를 닫고 메모리 상태를 무효화하지만 출력 OFF를 보내지 않습니다.
@@ -95,3 +95,5 @@ request.json, client_result.json, sequence의 rows/*.json을 보관합니다.
 LDAC, 잘못된 입력, 전송 실패, 오래된 설정 ID, UI Quick/sequence 취소를 확인합니다.
 InstrumentServer blueprint로 공개 메서드 노출과 JSON 직렬화를 확인합니다.
 실제 FPGA/USB, 전압 계측, 배포된 원격 서버 연결은 별도 확인이 필요합니다.
+
+장비별 큐, 실험 실패 복원과 Stop의 범위는 [실행 구조 안내](DEVICE_FIFO_AND_CONTINUOUS_ACQUISITION_KO.md)를 참고하세요.

@@ -4,6 +4,7 @@ from labremote.devices.fpga.mapping import write_snapshot
 from labremote.devices.fpga.mapping import bound_methods
 import csv
 import hashlib
+import time
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +27,8 @@ class PulseRunner(WorkflowTask):
             settings=parameters(dict(settings=config.read(settings_file)))['settings']
         c=model.load(self.kind,chamber,settings_file) if settings is None else model.validate(self.kind,settings)
         if c.get('chamber')!=chamber:raise ValueError('Experiment chamber mismatch')
+        from labremote.experiments.characterization.shared.streaming import preflight
+        preflight(self.kind,c)
         from labremote.runtime.characterization_guard import join_completed
         join_completed((self.worker,))
         request=dict(settings=c,frequency_hz=rabi.validate_frequency(frequency_hz),microwave_control='external',directory=str(characterization_directory(directory, chamber, self.kind)))
@@ -46,21 +49,29 @@ class PulseRunner(WorkflowTask):
         if kind in ('ramsey','spam'):
             from labremote.devices.fpga import auxiliary
             names.append('auxiliary.py');source_paths['auxiliary.py']=Path(auxiliary.__file__)
-        config.save(folder/'configuration.json',dict(**self.settings,run_id=self.handle.request_id,fpga=self.worker.name,hardware_definition=hd.__name__,clock_ns=10,source_sha256={n:hashlib.sha256(source_paths[n].read_bytes()).hexdigest() for n in names}))
+        config.save(folder/'configuration.json',dict(**self.settings,run_id=self.handle.request_id,fpga=self.worker.name,hardware_definition=hd.__name__,clock_ns=10,fifo_format='continuous-v1' if kind=='spam' else 'legacy',source_sha256={n:hashlib.sha256(source_paths[n].read_bytes()).hexdigest() for n in names}))
         from labremote.experiments.characterization.shared.live_pulse import LiveSummary
         if kind=='spam':
             from labremote.experiments.characterization.spam.live import LiveSummary as SpamSummary
             live=SpamSummary(c)
         else:live=LiveSummary(kind,c)
         records={};error=None;total=c['N_init_control'] if kind=='initialization' else c['max_precession_count'] if kind in ('ramsey','spin_echo') else 2*c['N_repeat']
+        last_live=0.
         self.publish(chamber=chamber,phase='Starting',folder=str(folder),points=0,total=total)
         try:
             with (folder/'raw_fifo.csv').open('w',newline='',encoding='utf-8') as stream:
-                writer=csv.writer(stream);writer.writerow(['batch','condition','shot','count_pmt1','count_pmt2','tag','valid'] if c.get('detector_count',1)==2 else ['batch','condition','fifo_0','fifo_1','photon_count','tag','valid'])
+                writer=csv.writer(stream);writer.writerow(['batch','condition','fifo_batch','count_pmt1','count_pmt2','tag','valid'] if c.get('detector_count',1)==2 else ['batch','condition','fifo_0','fifo_1','photon_count','tag','valid'])
                 def rows(batch,condition,values,valid):writer.writerows([[batch,condition,*r,int(valid)] for r in values]);stream.flush()
                 def record(value):
+                    nonlocal last_live
                     records[value['index']]=deepcopy(value)
-                    snapshot=live.add(value)
+                    if kind=='spam':
+                        if not value['complete']:return
+                        emit=time.monotonic()-last_live>=.1 or value['index']==total-1
+                        snapshot=live.add(value,snapshot=emit)
+                        if not emit:return
+                        last_live=time.monotonic()
+                    else:snapshot=live.add(value)
                     self.publish(**({'live':snapshot} if snapshot is not None else {}),phase='Measuring',points=sum(r['complete'] for r in records.values()),received_samples=sum(len(rabi.counts_by_detector(r['counts'])['PMT']) for r in records.values()))
                 self.call(DeviceAPI(self.worker,group=self.group)._submit(self.label+'_ACQUIRE',lambda w:run(w.raw_device.controller,kind,c,Cancellation(),rows,record)))
         except Exception as exc:error=exc

@@ -21,7 +21,7 @@ from labremote.experiments.g2.sequence import build_program
 from labremote.experiments.g2.acquisition import decode, run, CleanupError
 from labremote.experiments.g2.analysis import Accumulator, evaluate
 from labremote.experiments.g2.storage import load_result
-from labremote.runtime.errors import OperationCancelled
+from labremote.runtime.errors import OperationCancelled, AcquisitionTimeout
 from labremote.runtime.json_storage import read_json, save_json
 
 APP = QApplication.instance() or QApplication([])
@@ -240,7 +240,7 @@ class AcquisitionTests(ScopedTests):
         d = FakeDevice(c)
         d.hold_after = 1
         batch = Mock()
-        with self.assertRaises(TimeoutError):
+        with self.assertRaises(AcquisitionTimeout):
             run(SimpleNamespace(device=d, _idle=lambda: None), c, threading.Event(), lambda *a: None, batch)
         batch.assert_not_called()
         self.assertEqual(d.sequencer_running_status(), 'stopped')
@@ -316,12 +316,12 @@ class IntegrationTests(ScopedTests):
         self.assertEqual(recovered['status'], 'interrupted')
         self.assertEqual(again, data)
 
-    def test_cancel_preserves_completed_batches_and_exclusivity(self):
+    def test_cancel_preserves_completed_batches_and_queued_requests(self):
         self.device.hold_after = 2
         handle = self.start()
         self.assertTrue(self.device.started.wait(5))
         pending = self.api._submit('CONFLICT', lambda w: True)
-        with self.assertRaisesRegex(RuntimeError, 'occupied'): pending.wait(2)
+        self.assertEqual(pending.status,'queued');self.assertFalse(pending.done.is_set())
         # Deterministic hook: wait until the second batch has supplied its rows.
         import time
         deadline = time.monotonic() + 5
@@ -329,6 +329,7 @@ class IntegrationTests(ScopedTests):
         self.assertEqual(self.device.batch, 2)
         handle.request_cancel()
         with self.assertRaises(OperationCancelled): handle.wait(15)
+        self.assertTrue(pending.wait(5))
         self.worker.g2_runner.join()
         result = self.worker.g2_runner.result
         self.assertEqual(result['data']['completed_batches'], 1)

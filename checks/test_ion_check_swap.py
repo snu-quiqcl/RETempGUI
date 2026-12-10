@@ -178,7 +178,7 @@ class ExecutionTests(Fixture):
     def test_ec_partial_failure_restores_both(self):
         self.ctrl.responses=[[0,100,0,16]];self.servers['EC'].fail_at=1
         with self.assertRaisesRegex(ValueError,'injected'):self.run_check().wait(15)
-        self.assertEqual(self.events,['measure','swap_EA','swap_EC','restore_EA','restore_EC'])
+        self.assertEqual(self.events,['measure','swap_EA','swap_EC','restore_EC','restore_EA'])
         self.assertEqual(set(self.fpga.ion_check_runner.result['dac']['restoration']),{'EA','EC'})
 
     def test_cancel_during_remeasurement_restores(self):
@@ -195,22 +195,39 @@ class ExecutionTests(Fixture):
         self.assertEqual(self.events,['measure','swap_EA','restore_EA'])
         self.assertIsNone(self.servers['EA'].token)
 
-    def test_other_dac_lease_renews_during_long_sequence(self):
+    def test_only_executing_dac_lease_renews_during_long_sequence(self):
         self.ctrl.responses=[[0,100,0,16],[100,0,100,16]]
         self.c['swap']['EA']['sequence']['rows'][0]['hold_s']=3.2
-        handle=self.run_check();deadline=time.monotonic()+10
-        while not handle.done.wait(.02) and time.monotonic()<deadline:
-            for w in self.workers.values():w.ui_alive=time.monotonic()
-        self.assertTrue(handle.wait(1)['continue_allowed'])
+        # Queue execution must not depend on painting/polling the DAC tab.
+        self.assertTrue(self.run_check().wait(15)['continue_allowed'])
         self.assertGreaterEqual(self.servers['EA'].renewals,2)
-        self.assertGreaterEqual(self.servers['EC'].renewals,2)
+        self.assertEqual(self.servers['EC'].renewals,1)
 
-    def test_lease_failure_stops_measurement_and_restores(self):
-        self.ctrl.responses=[[0,100,100,16]];self.ctrl.block_at=2
-        handle=self.run_check();self.assertTrue(self.ctrl.started.wait(10))
-        self.servers['EC'].fail_renew=True
-        with self.assertRaisesRegex(RuntimeError,'lease failed'):handle.wait(15)
-        self.assertEqual(self.events,['measure','swap_EA','measure','restore_EA'])
+    def test_manual_dac_does_not_require_ui_heartbeat(self):
+        ea=self.workers['dac','dac_ea'];ea.ui_alive=time.monotonic()-10
+        device_api(ea).run_sequence(self.c['swap']['EA']['sequence']).wait(10)
+        self.assertEqual(len(self.servers['EA'].writes),1)
+        self.assertIsNone(self.servers['EA'].token)
+
+    def test_no_dac_lease_is_held_during_fluorescence(self):
+        self.ctrl.responses=[[0,100,100,16],[100,0,100,16]]
+        original=self.ctrl.run_sequence_file;tokens=[]
+        def measure(*args):
+            tokens.append(tuple(self.servers[ch].token for ch in ('EA','EC')))
+            return original(*args)
+        self.ctrl.run_sequence_file=measure
+        self.assertTrue(self.run_check().wait(15)['continue_allowed'])
+        self.assertEqual(tokens,[(None,None),(None,None)])
+        self.assertEqual(self.events,['measure','swap_EA','measure'])
+
+    def test_lease_failure_during_swap_restores_before_ending_request(self):
+        self.ctrl.responses=[[0,100,100,16]]
+        self.c['swap']['EA']['sequence']['rows'][0]['hold_s']=10
+        handle=self.run_check();self.assertTrue(self.servers['EA'].sent.wait(10))
+        self.servers['EA'].fail_renew=True
+        with self.assertRaisesRegex(ValueError,'renew failed'):handle.wait(15)
+        self.assertEqual(self.events,['measure','swap_EA','restore_EA'])
+        self.assertIsNone(self.servers['EA'].token)
 
     def test_restore_failure_is_explicit(self):
         self.ctrl.responses=[[0,100,100,16]];self.servers['EA'].fail_restore=True
@@ -219,16 +236,40 @@ class ExecutionTests(Fixture):
         self.assertEqual(r['cleanup_status'],'failed');self.assertFalse(r['continue_allowed'])
         self.assertEqual(r['dac']['restoration']['EA']['status'],'failed')
 
-    def test_other_clients_rejected_while_measuring_and_leases_renew(self):
+    def test_manual_dac_request_runs_while_ion_check_measures(self):
         self.ctrl.block_at=1;handle=self.run_check();self.assertTrue(self.ctrl.started.wait(10))
         ea=self.workers['dac','dac_ea']
-        with self.assertRaisesRegex(RuntimeError,'reserved'):device_api(ea).apply(self.c['swap']['EA']['sequence']['rows'][0]['voltages']).wait(2)
-        deadline=time.monotonic()+5
-        while self.servers['EC'].renewals<1 and time.monotonic()<deadline:time.sleep(.02)
-        self.assertGreaterEqual(self.servers['EA'].renewals,1);self.assertGreaterEqual(self.servers['EC'].renewals,1)
+        device_api(ea).apply(self.c['swap']['EA']['sequence']['rows'][0]['voltages']).wait(2)
+        self.assertTrue(all(server.token is None for server in self.servers.values()))
+        self.assertEqual(self.servers['EC'].renewals,0)
         handle.request_cancel()
         with self.assertRaises(OperationCancelled):handle.wait(15)
-        self.assertFalse(self.servers['EA'].writes)
+        self.assertEqual(len(self.servers['EA'].writes),1)
+
+    def test_manual_dac_request_waits_for_active_swap_cleanup(self):
+        self.ctrl.responses=[[0,100,100,16]]
+        self.c['swap']['EA']['sequence']['rows'][0]['hold_s']=10
+        handle=self.run_check();self.assertTrue(self.servers['EA'].sent.wait(10))
+        ea=self.workers['dac','dac_ea']
+        manual=device_api(ea).apply(self.c['swap']['EA']['sequence']['rows'][0]['voltages'])
+        self.assertEqual(manual.status,'queued');self.assertFalse(manual.done.is_set())
+        handle.request_cancel()
+        with self.assertRaises(OperationCancelled):handle.wait(15)
+        manual.wait(5)
+        self.assertEqual(self.events,['measure','swap_EA','restore_EA','swap_EA'])
+
+    def test_restore_fault_blocks_already_queued_dac_request(self):
+        self.ctrl.responses=[[0,100,100,16]]
+        self.c['swap']['EA']['sequence']['rows'][0]['hold_s']=10
+        self.servers['EA'].fail_restore=True
+        handle=self.run_check();self.assertTrue(self.servers['EA'].sent.wait(10))
+        ea=self.workers['dac','dac_ea']
+        manual=device_api(ea).apply(self.c['swap']['EA']['sequence']['rows'][0]['voltages'])
+        handle.request_cancel()
+        with self.assertRaisesRegex(RuntimeError,'restoration'):handle.wait(15)
+        with self.assertRaises(ConnectionError):manual.wait(5)
+        self.assertTrue(ea.connection_error)
+        self.assertEqual(self.events,['measure','swap_EA','restore_EA'])
 
     def test_queue_snapshot_executes_and_failure_stops_skip_policy(self):
         from labremote.runtime.workflow_queue import QueueRunner,freeze_job,save,read
@@ -240,6 +281,17 @@ class ExecutionTests(Fixture):
         r=QueueRunner(self.bindings(),saved,self.path/'queue').run()
         self.assertEqual([s['status'] for s in r['steps']],['failed','cancelled'])
         self.assertEqual(self.events,['measure','swap_EA','swap_EC','measure','restore_EA','restore_EC'])
+
+    def test_queue_swap_with_stale_dac_ui_heartbeat(self):
+        from labremote.runtime.workflow_queue import QueueRunner,freeze_job
+        self.ctrl.responses=[[0,133,112,16],[100,0,100,16]]
+        for worker in self.workers.values():worker.ui_alive=time.monotonic()-10
+        with m.scope(self.profile,'ion_check'):
+            job=freeze_job('labremote/workflow/ion_checks.py',parameters=dict(fpga=self.fpga.name,settings=self.c))
+        r=QueueRunner(self.bindings(),dict(schema_version=1,repeat=1,jobs=[job]),self.path/'queue').run()
+        self.assertEqual(r['steps'][0]['status'],'completed',r['steps'][0].get('result'))
+        self.assertEqual(self.events,['measure','swap_EA','measure'])
+        self.assertFalse(self.fpga.ion_check_runner.result['dac']['restoration'])
 
     def test_frozen_shared_wrapper_needs_no_python_reload(self):
         from labremote.runtime.experiment_jobs import source_job
@@ -269,7 +321,7 @@ class ExecutionTests(Fixture):
             job=freeze_job('labremote/workflow/queue_ion_check.py',repeat=2,on_failure='skip',parameters=dict(fpga=self.fpga.name,settings=self.c))
         r=QueueRunner(self.bindings(),dict(schema_version=1,repeat=1,jobs=[job]),self.path/'queue').run()
         self.assertEqual([s['status'] for s in r['steps']],['failed','cancelled'])
-        self.assertEqual(self.events,['measure','swap_EA','swap_EC','restore_EA','restore_EC'])
+        self.assertEqual(self.events,['measure','swap_EA','swap_EC','restore_EC','restore_EA'])
 
 
 class EditorTests(Fixture):

@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import OnConnected, ChangeRefresh
 from labremote.ui.responsive import ScrollTabs, FlowLayout
 """THERMOTEK and Keithley controls over the common device API and library."""
 from collections import deque
@@ -115,7 +116,7 @@ class EquipmentTab(QtWidgets.QWidget):
         self.worker.snapshot.connect(self._snapshot);self.worker.failure.connect(self._failure)
         self.worker.handle_changed.connect(lambda _:self._buttons())
         self.worker.completed.connect(lambda action:self.message.setText(action+' completed'))
-        self.timer=QtCore.QTimer(self);self.timer.setInterval(60000)
+        self.timer=OnConnected(self);self.timer.setInterval(60000)
         self.timer.timeout.connect(lambda:self.api.auto_monitor() if self.connected and self.family=='keithley' else None)
         self.timer.start();self.worker.start();self._buttons()
 
@@ -217,15 +218,15 @@ class EquipmentTab(QtWidgets.QWidget):
         box.setAttribute(QtCore.Qt.WA_DeleteOnClose);box.open()
 
     def _buttons(self):
-        self.connect_btn.setEnabled(not self.connected and not self.worker.has_requests())
+        self.connect_btn.setEnabled(not self.connected)
         self.disconnect_btn.setEnabled(self.connected);self.read_btn.setEnabled(self.connected)
         self.cancel_btn.setEnabled(self.connected)
         for button in self.inputs:button.setEnabled(self.connected)
         if hasattr(self,'live_btn'):
             running=self.worker.waveform_runner.running()
-            self.live_btn.setEnabled(self.connected and not running)
+            self.live_btn.setEnabled(self.connected)
             self.stop_monitor_btn.setEnabled(self.connected and running)
-            self.interval.setEnabled(not running)
+            self.interval.setEnabled(True)
 
     def shutdown(self):
         self._shutting_down=True;self.timer.stop();self.worker.shutdown()

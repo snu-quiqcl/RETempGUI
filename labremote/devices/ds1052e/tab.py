@@ -1,3 +1,4 @@
+from labremote.ui.change_refresh import OnConnected, ChangeRefresh
 """DS1052E plots and controls, using the same API and worker queue as workflows."""
 import math
 from collections import deque
@@ -49,13 +50,13 @@ class DS1052ETab(QtWidgets.QWidget):
         self.worker.failure.connect(self._failed)
         self.worker.waveform_changed.connect(self._waveform_changed)
         self.worker.start()
-        self.monitor_timer=QtCore.QTimer(self);self.monitor_timer.setInterval(60000)
+        self.monitor_timer=OnConnected(self);self.monitor_timer.setInterval(60000)
         self.monitor_timer.timeout.connect(self._poll);self.monitor_timer.start()
 
     def _build(self):
         root=QtWidgets.QVBoxLayout(self)
         self.ds1052e_load_inputs_button = add_readback_button(
-            self, root, '_load_inputs_requested', lambda: self.connected and not self.worker.has_requests(), self.api.refresh)
+            self, root, '_load_inputs_requested', lambda: self.connected, self.api.refresh)
         line=QtWidgets.QHBoxLayout()
         self.connect_btn=QtWidgets.QPushButton('Connect')
         self.disconnect_btn=QtWidgets.QPushButton('Disconnect')
@@ -252,10 +253,10 @@ class DS1052ETab(QtWidgets.QWidget):
 
     def _buttons(self):
         busy=self.worker.has_requests()
-        self.connect_btn.setEnabled(not self.connected and not busy)
+        self.connect_btn.setEnabled(not self.connected)
         self.disconnect_btn.setEnabled(self.connected)
         for widget in (self.refresh_btn,self.fetch_once,self.time_apply,*self.vert_apply.values(),self.trigger_apply,
-                       self.run_scope,self.stop_scope,*self.ch_checks.values()):widget.setEnabled(self.connected and not busy)
+                       self.run_scope,self.stop_scope,*self.ch_checks.values()):widget.setEnabled(self.connected)
         repeat=self.worker.waveform_runner.handle
         stopping=repeat is not None and not repeat.done.is_set() and repeat.status=='stopping'
         self.live_btn.setEnabled(self.connected and not stopping)

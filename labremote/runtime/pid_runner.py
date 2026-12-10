@@ -165,8 +165,6 @@ class PIDRunner(WorkflowTask):
     def guard(self):
         self.check()
         with self.state_lock:c=dict(self.current_config)
-        beat=self.worker.ui_heartbeat
-        if beat is not None and time.monotonic()-beat>c['lease_s']:raise RuntimeError('GUI heartbeat lost; voltage HOLD')
         source=self.osa_worker.feedback_snapshot(include_spectrum=False)
         if not source['active'] or source['run_id']!=self.source_run:raise RuntimeError('OSA repeat stopped/disconnected/restarted; voltage HOLD')
         if time.monotonic()-self.last_valid>c['max_gap_s']:raise RuntimeError('No valid OSA spectrum within maximum gap; voltage HOLD')

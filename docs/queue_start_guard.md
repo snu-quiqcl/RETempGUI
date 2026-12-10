@@ -19,7 +19,7 @@ workflow_session / ExecutionOwner는 사용한 장비를 오류 진단용으로 
 OSA spectrum과 Thermotek telemetry 반복은 매 요청 완료 후 다음 요청을 낸다. Queue 전체나 runner 전체를 예약하지 않는다.
 PID는 MDT 읽기/보정 operation만 제출하고 OSA의 완료된 spectrum 캐시를 읽는다. GUI에서는 PID 제어 축의 수동 전압과 Master Scan 설정만 비활성화하며 다른 축과 읽기는 허용한다. 공통 파라미터 쓰기 경로에서도 동일 설정 충돌을 검사하므로 setup/workflow가 UI 제한을 우회하지 않는다.
 
-동일 runner 중복 시작과 같은 모터를 사용하는 스캔 중복 실행은 계속 거절한다. 이는 설정/결과 상태가 덮어써지는 것을 막는 시작 조건이다. Micromotion의 DAC 서버 제어 lease와 oven의 CCD loading interlock도 별도 하드웨어 절차로 유지한다. Queue가 여러 장비의 설정을 단계 사이에 고정해 주지는 않는다.
+동일 실험의 실행별 설정·결과·취소 토큰을 분리하고 요청을 장비 FIFO에 접수한다. Micromotion의 DAC 서버 lease는 한 DAC 요청 동안만 유지한다. Oven의 CCD loading interlock은 유지한다. Queue가 여러 장비의 설정을 단계 사이에 고정해 주지는 않는다.
 
 ## 검증
 
