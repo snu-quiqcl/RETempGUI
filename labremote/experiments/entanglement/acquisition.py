@@ -8,6 +8,7 @@ from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgra
 from labremote.experiments.entanglement.config import CLEANUP_LEVELS, OUTPUTS, hd, nominal_trials
 from labremote.experiments.entanglement.sequence import build_program
 from labremote.devices.fpga.auxiliary import set_level
+from . import ion_guard
 
 
 class CleanupError(ConnectionError):
@@ -79,6 +80,10 @@ def decode(rows, c):
 def run(controller, c, cancelled, on_rows, on_batch, on_cleanup=lambda status: None, on_event=lambda event: None, *, backend=None):
     controller._idle(); d = controller.device
     expected = 163 if backend is None else backend.expected_rows
+    guard_enabled=ion_guard.enabled(c)
+    prefix=3 if guard_enabled else 0
+    expected+=prefix
+    termination=None
     build = build_program if backend is None else backend.build_program
     clean = cleanup if backend is None else backend.cleanup
     decode_rows = decode if backend is None else backend.decode
@@ -113,6 +118,7 @@ def run(controller, c, cancelled, on_rows, on_batch, on_cleanup=lambda status: N
                 check(); timed('start_commands',d.auto_mode); timed('start_commands',d.start_sequencer)
                 record['sequencer_started_at']=stamp()
                 rows=[]; start=time.perf_counter(); deadline=start+c['timeout_s']
+                guard_result=None
                 while True:
                     check()
                     if time.perf_counter()>deadline:raise AcquisitionTimeout('Entanglement batch timeout')
@@ -130,10 +136,26 @@ def run(controller, c, cancelled, on_rows, on_batch, on_cleanup=lambda status: N
                         on_rows(batch,values,good)
                         if not good:raise ValueError('Invalid Entanglement FIFO payload')
                         rows.extend([list(r) for r in values]); available-=size
+                        if guard_enabled and guard_result is None and len(rows)>=prefix:
+                            guard_result=ion_guard.decode(rows[:prefix],c)
+                            record.update(ion_check=guard_result,ion_check_received_at=received_at)
+                            if not guard_result['passed']:record['expected_fifo_rows']=prefix
+                            on_event(dict(event='ion_check',batch=batch,ion_check=guard_result,
+                                          ion_check_received_at=received_at))
                     if status=='stopped':break
                     time.sleep(.001)
                 check()
-                data=decode_rows(rows,c)
+                if guard_enabled:
+                    if guard_result is None:raise ValueError('Missing RE Ion Check result')
+                    if not guard_result['passed']:
+                        if len(rows)!=prefix:raise ValueError('RE data after failed Ion Check')
+                        record.update(status='ion_check_failed',actual_trials=0)
+                        termination=dict(outcome='ion_check_failed',terminated_early=True,
+                            failed_batch=batch,failed_chamber=guard_result['failed_chamber'],
+                            skipped_batches=c['batches']-batch-1,
+                            reason=f"Ion Check 미통과: batch {batch+1}, {guard_result['failed_chamber']} · 남은 RE batch 종료")
+                        break
+                data=decode_rows(rows[prefix:],c)
                 on_batch(dict(data,batch=batch,elapsed_s=time.perf_counter()-clock,sequence_elapsed_s=time.perf_counter()-start))
                 record['status']='completed'
             except BaseException as exc:
@@ -160,3 +182,4 @@ def run(controller, c, cancelled, on_rows, on_batch, on_cleanup=lambda status: N
             on_cleanup('failed')
             raise CleanupError(f'Entanglement cleanup failed: {exc}') from exc
         on_cleanup('completed')
+    return termination

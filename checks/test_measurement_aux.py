@@ -57,7 +57,7 @@ def validate(exp,c):
     return rabi.validate(c) if exp=='rabi' else pulse_model.validate(exp,c)
 
 
-def simulate(program, herald=2):
+def simulate(program, herald=2, guard_counts=None):
     """Execute compiled branches, including zero MW, repeats and early herald."""
     program.program(show=False, target=Mock())
     registers=[0]*32;memory=[0]*1024;ports={};events=[];fifo=[]
@@ -69,6 +69,7 @@ def simulate(program, herald=2):
         if pc==program.label_dict.get('trial'):trials+=1
         if op=='loadi':registers[c]=imm
         elif op=='addi':registers[c]=(registers[a]+imm)&65535
+        elif op=='add':registers[c]=(registers[a]+registers[b])&65535
         elif op=='sub':registers[c]=(registers[a]-registers[b])&65535
         elif op=='store_word':memory[registers[a]]=registers[c]
         elif op=='load_word':registers[c]=memory[registers[a]]
@@ -86,6 +87,8 @@ def simulate(program, herald=2):
             values={h.Trigger_level:((1<<h.PMTA_stopwatch_stopped_TLI)|(1<<h.PMTC_stopwatch_stopped_TLI)) if trials==herald else 0,
                     h.SYNC_stopwatch_result:0,h.PMTA_stopwatch_result:100,h.PMTC_stopwatch_result:100}
             registers[c]=values.get(imm,7)
+            if guard_counts is not None and c in (27,28,29,30):
+                registers[c]=guard_counts[(c-27)//2][(c-27)%2]
         elif op=='write':fifo.append([registers[a],registers[b],registers[c],imm])
         elif op=='stop':return events,fifo
         elif op not in ('trigger_out','nop'):raise AssertionError(op)

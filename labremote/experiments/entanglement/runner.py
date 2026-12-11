@@ -45,7 +45,7 @@ class EntanglementRunner(WorkflowTask):
         c=self.settings['settings']; folder=Path(self.settings['directory'])/(datetime.now().strftime('%Y%m%d_%H%M%S')+'_Entanglement_'+self.handle.request_id[:8])
         folder=compact_run_folder(folder); folder.mkdir(parents=True,exist_ok=queue_archive_active()); write_snapshot(folder); source=folder if queue_archive_active() else folder/'source'
         if not queue_archive_active():source.mkdir()
-        files={p.name:p for p in (Path(__file__).with_name(name) for name in ["__init__.py","acquisition.py","config.py","plotting.py","runner.py","sequence.py","storage.py"])}
+        files={p.name:p for p in (Path(__file__).with_name(name) for name in ["__init__.py","acquisition.py","config.py","ion_guard.py","plotting.py","runner.py","sequence.py","storage.py"])}
         files['entanglement_tab.py']=Path(__file__).with_name('tab.py')
         from labremote.devices.fpga import auxiliary
         files['auxiliary.py']=Path(auxiliary.__file__)
@@ -71,7 +71,10 @@ class EntanglementRunner(WorkflowTask):
         if self.experiment=='entanglement_no_mirror':
             metadata.update(readout_order=['ea','ec'],readout_rule='PMT1 + PMT2 > per-ion threshold',ccd_control='untouched',fifo_protocol=3)
             metadata['arrival_histogram_scope']=metadata['arrival_histogram_scope'].replace('protocol 2','protocol 3')
-        acc=Accumulator(c); error=None; cleanup_status='unknown'; batch_records=[]; fits={}
+        metadata['ion_check']=dict(settings=c['ion_check'],counter_roles=['PMTFA','PMTFC'],
+            rule='PMT1 + PMT2 > threshold',fifo_tags=[102,103,104],protocol_version=1,
+            timestamp_note='ion_check_received_at is PC receipt time, not the FPGA detection time')
+        acc=Accumulator(c); error=None; cleanup_status='unknown'; batch_records=[]; fits={}; termination=None
         report=dict(schema_version=2,experiment=self.experiment,run_id=self.handle.request_id,folder=str(folder),
             started_at=started_at,finished_at=None,elapsed_s=0.,status='running',error='',
             completed_batches=0,expected_batches=c['batches'],batch_in_progress=None,aborted_batches=0,
@@ -115,10 +118,11 @@ class EntanglementRunner(WorkflowTask):
                     if kind=='started':
                         batch_records.append(event); report['batch_in_progress']=event['batch']
                     else:
-                        batch_records[-1].update(event); report['batch_in_progress']=None
+                        batch_records[-1].update(event)
+                        if kind=='finished':report['batch_in_progress']=None
                     raw.flush(); os.fsync(raw.fileno()); checkpoint()
                     self.publish(aborted_batches=report['aborted_batches'],batch_in_progress=report['batch_in_progress'])
-                self.call(DeviceAPI(self.worker,group=self.group)._submit(self.experiment.upper()+'_ACQUIRE',
+                termination=self.call(DeviceAPI(self.worker,group=self.group)._submit(self.experiment.upper()+'_ACQUIRE',
                     lambda w:run(w.raw_device.controller,c,Cancellation(),rows,received,cleaned,on_event=batch_event)))
         except Exception as exc:
             error=exc
@@ -131,10 +135,13 @@ class EntanglementRunner(WorkflowTask):
                 fits=plot.fits; fig.savefig(folder/'entanglement.png',dpi=150)
         except Exception as exc:error=error or exc
         if self.handle.cancelled() and error is None:error=OperationCancelled('ENTANGLEMENT cancelled')
+        if termination:report.update(termination)
+        else:report.update(outcome='completed' if error is None else 'error',terminated_early=False)
         report.update(status='cancelled' if isinstance(error,OperationCancelled) else 'failed' if error else 'completed',
             error=f'{type(error).__name__}: {error}' if error else '',finished_at=datetime.now().astimezone().isoformat(timespec='milliseconds'),
             continue_allowed=cleanup_status=='completed' and not isinstance(error,(ConnectionError,TimeoutError)))
         checkpoint(); self.result=dict(report=report,data=data,settings=c)
-        self.publish(phase=report['status'],result=report,live=data,aborted_batches=report['aborted_batches'])
+        phase=report['reason'] if termination and error is None else report['status']
+        self.publish(phase=phase,result=report,live=data,aborted_batches=report['aborted_batches'])
         if error:raise error
         return report

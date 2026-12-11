@@ -10,8 +10,10 @@ def preflight(kind, c):
     if kind not in ('rabi','spam'):return
     cooling_ms=c['T_cool']*c['T_cool_repeat']*1e-5
     # Both PMTs fit in one 64-bit row. No extra metadata rows are emitted.
-    if c['T_cool']*c['T_cool_repeat'] < 350000:
-        raise ValueError(f'{kind.upper()}: FIFO continuous acquisition requires cooling >= {ROW_BUDGET_MS:g} ms/row; configured {cooling_ms:g} ms/shot. Increase cooling time or cooling repeats.')
+    # Rabi/SPAM emit one row after each detection; include it once per shot.
+    available_ticks=c['T_cool']*c['T_cool_repeat']+c['T_det']
+    if available_ticks < round(ROW_BUDGET_MS*100000):
+        raise ValueError(f'{kind.upper()}: FIFO continuous acquisition requires cooling + detection >= {ROW_BUDGET_MS:g} ms/row; configured {available_ticks*1e-5:g} ms/shot. Increase cooling time, cooling repeats or detection time.')
     points=c['N_qubit_control'] if kind=='rabi' else 2*c['N_repeat']
     if c['timeout_s'] <= points*c['N_average']*cooling_ms/1000:
         raise ValueError(f'{kind.upper()}: Timeout / entire run is shorter than the minimum acquisition duration; update the saved total timeout.')

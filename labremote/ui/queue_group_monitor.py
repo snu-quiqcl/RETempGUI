@@ -8,19 +8,20 @@ from labremote.runtime.monitor_config import is_ent
 from PyQt5 import QtCore,QtWidgets
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
-from labremote.runtime.queue_monitor_data import ResultStore,group_key,pool_spam,pool_ent,settings_key
+from labremote.runtime.queue_monitor_data import ResultStore,group_key,pool_ent
 
 
 class SnapshotReader(QtCore.QThread):
     loaded=QtCore.pyqtSignal(object)
     failed=QtCore.pyqtSignal(str)
-    def __init__(self,store,state,parent=None):super().__init__(parent);self.store=store;self.state=state
+    def __init__(self,store,state,parent=None,changed_paths=None):
+        super().__init__(parent);self.store=store;self.state=state;self.changed_paths=changed_paths
     def run(self):
         try:
-            snapshot=self.store.snapshot(self.state)
-            self.watch_paths=[str(p) for p in (*self.store.directories,*self.store.cache) if Path(p).exists()]
+            snapshot=self.store.snapshot(self.state,self.changed_paths)
             self.loaded.emit(snapshot)
         except Exception as exc:self.failed.emit(str(exc))
+        finally:self.watch_paths=set(self.store.watch_paths)
 
 
 def chart(parent,height):
@@ -32,6 +33,7 @@ def chart(parent,height):
 class WorkflowPanel(QtWidgets.QGroupBox):
     def __init__(self,slot,parent=None):
         super().__init__(parent);self.kind=slot['kind'];self.slot=slot;self.dialogs=[];self.signature=None
+        self.cycle_values=[];self.spam_profiles=None
         self.setTitle(slot['name']);self.layout_=QtWidgets.QVBoxLayout(self)
         self.summary=QtWidgets.QLabel();self.summary.setWordWrap(True);self.layout_.addWidget(self.summary)
         self.mode=QtWidgets.QComboBox();self.cycle=QtWidgets.QComboBox()
@@ -39,7 +41,10 @@ class WorkflowPanel(QtWidgets.QGroupBox):
         self.mode.addItems(['그룹 누적','최신 회차','회차 선택']);row.addWidget(self.mode);row.addWidget(self.cycle);row.addStretch()
         self.mode.setCurrentIndex(1 if slot.get('monitor',{}).get('view')=='latest' else 0)
         self.mode.currentIndexChanged.connect(self.draw);self.cycle.currentIndexChanged.connect(self.draw)
-        self.figure,self.canvas=chart(self.layout_,1150 if is_ent(self.kind) else 400)
+        self.figure,self.canvas=chart(self.layout_,1150 if is_ent(self.kind) else 620 if self.kind=='spam' else 400)
+        if self.kind=='spam':
+            from .queue_spam_plot import SpamPlot
+            self.spam_plot=SpamPlot(self.figure,self.canvas)
         self.draw_pending=False
         if is_ent(self.kind):
             from labremote.experiments.entanglement.view import EntanglementView
@@ -51,19 +56,22 @@ class WorkflowPanel(QtWidgets.QGroupBox):
         if slot.get('monitor',{}).get('view')!=self.slot.get('monitor',{}).get('view'):
             with QtCore.QSignalBlocker(self.mode):self.mode.setCurrentIndex(1 if slot.get('monitor',{}).get('view')=='latest' else 0)
         self.slot=slot
-        self.setTitle(slot['name']+(' · 설정 '+slot['profile'][:6] if slot.get('variant') else ''))
-        self.setToolTip(json.dumps(slot['records'][0]['settings'],ensure_ascii=False,indent=2) if slot['records'] else '')
         # Do not redraw plots for unrelated Queue transitions.
         signature=slot.get('_signature')
         if signature is None:signature=json.dumps(slot,sort_keys=True,ensure_ascii=False)
         if signature==self.signature:return
         self.signature=signature
+        self.setTitle(slot['name']+(' · 설정 '+slot['profile'][:6] if slot.get('variant') else ''))
+        self.setToolTip(json.dumps(slot['records'][0]['settings'],ensure_ascii=False,indent=2) if slot['records'] else '')
         if is_ent(self.kind) or self.kind in ('ion','spam'):
             selected=self.cycle.currentData()
-            with QtCore.QSignalBlocker(self.cycle):
-                self.cycle.clear()
-                for n in sorted({r['cycle'] for r in slot['records']}):self.cycle.addItem(f'{n}회차',n)
-                self.cycle.setCurrentIndex(max(0,self.cycle.findData(selected)))
+            cycles=sorted({r['cycle'] for r in slot['records']})
+            if cycles!=self.cycle_values:
+                with QtCore.QSignalBlocker(self.cycle):
+                    if cycles[:len(self.cycle_values)]!=self.cycle_values:self.cycle.clear()
+                    for n in cycles[self.cycle.count():]:self.cycle.addItem(f'{n}회차',n)
+                    self.cycle.setCurrentIndex(max(0,self.cycle.findData(selected)))
+                self.cycle_values=cycles
         self.draw()
 
     def selected_records(self):
@@ -88,11 +96,12 @@ class WorkflowPanel(QtWidgets.QGroupBox):
         self.draw_pending=False
         try:
             self.cycle.setEnabled(self.mode.currentIndex()==2)
-            if not is_ent(self.kind):self.figure.clear()
+            if self.kind=='ion':self.figure.clear()
             if self.kind=='ion':self.draw_ion()
-            elif self.kind=='spam':self.draw_spam()
+            elif self.kind=='spam':
+                if self.draw_spam() is False:return
             else:self.draw_ent()
-            if not is_ent(self.kind):self.figure.tight_layout(pad=1.5)
+            if self.kind=='ion':self.figure.tight_layout(pad=1.5)
             if not is_ent(self.kind):self.canvas.draw_idle()
         except Exception as exc:self.summary.setText('결과 표시 오류: '+str(exc))
 
@@ -122,26 +131,23 @@ class WorkflowPanel(QtWidgets.QGroupBox):
         self.summary.setText(f'정상 {normal}/{len(records)} 실행 · 최근 판정: {last} · 총 측정 {len(samples)} · 재측정 {sum(max(0,len(r["samples"])-1) for r in records)}\n흐린 점: 모든 측정 / 선: 실행별 마지막 측정 · DAC 연결 상태는 개별 결과 참조')
 
     def draw_spam(self):
-        ax=self.figure.subplots();profiles={}
-        for r in self.selected_records():
-            # Completed chamber runs only; interrupted SPAM is explicitly excluded.
-            profiles.setdefault((r['chamber'],settings_key(r['settings'])),[]).append(r)
-        summaries=[]
-        for i,((chamber,profile),records) in enumerate(profiles.items()):
-            valid=[r for r in records if r['status']=='completed']
-            label=(chamber or self.slot['name'])+(' · '+profile[:4] if sum(k[0]==chamber for k in profiles)>1 else '')
-            from labremote.experiments.characterization.shared.pulse_model import detector_data
-            from labremote.experiments.characterization.rabi.model import detector_label
-            pooled=detector_data(pool_spam([r['analysis'] for r in valid]))
-            for role,channel in pooled.items():
-                named=label+(' · '+detector_label(role) if len(pooled)>1 else '')
-                values=[detector_data(r['analysis']).get(role,{}).get('spam_fidelity') for r in valid]
-                ax.plot([r['cycle'] for r in valid],[100*v if v is not None else np.nan for v in values],'o-',label=named,ms=4)
-                f=channel['spam_fidelity'];summaries.append(named+' '+(f'{f:.2%}' if f is not None else '—'))
-        excluded=sum(r['status']!='completed' for r in self.selected_records())
-        self.summary.setText('누적 fidelity: '+(' / '.join(summaries) or '대기')+f'\n상태별 오류/수신 수 합산 후 두 상태 동일 가중 · 미완료 실행 제외 {excluded}')
-        ax.set(xlabel='Group cycle',ylabel='SPAM fidelity (%)');ax.grid(alpha=.2)
-        if profiles:ax.legend(fontsize=8)
+        import html
+        views=self.slot.get('_spam_views',{});mode=self.mode.currentIndex();cycle=None
+        if mode and self.slot['records']:
+            cycle=max(r['cycle'] for r in self.slot['records']) if mode==1 else self.cycle.currentData()
+        profiles=views.get(cycle,[]);summaries=[]
+        if self.spam_profiles is profiles:return False
+        self.spam_profiles=profiles
+        for p in profiles:
+            label=p['chamber'] or self.slot['name']
+            if sum(q['chamber']==p['chamber'] for q in profiles)>1:label+=' · '+p['profile'][:6]
+            values=['—' if f is None else f'{f:.2%}' for f in p['fidelities']]
+            summaries.append(html.escape(label+' · '+p['basis'])+
+                             f' &nbsp; <b>전체 {values[0]} &nbsp; | &nbsp; 상태 0 {values[1]} &nbsp; | &nbsp; 상태 1 {values[2]}</b>')
+        excluded=sum(p['excluded'] for p in profiles);missing=sum(p['unavailable'] for p in profiles)
+        self.summary.setText('<br>'.join(summaries or ['SPAM 결과 대기'])+
+            f'<br>선택 범위 누적 · 전체 = (상태 0 + 상태 1) / 2 · 미완료 제외 {excluded} · 합산 데이터 없음 {missing}')
+        self.spam_plot.update(profiles)
 
     def draw_ent(self):
         from labremote.experiments.entanglement.plotting import EntanglementPlot, Accumulator
@@ -189,9 +195,12 @@ class GroupDashboard(QtWidgets.QWidget):
         self.watcher=QtCore.QFileSystemWatcher(self)
         self.watcher.fileChanged.connect(self.files_changed);self.watcher.directoryChanged.connect(self.files_changed)
         self.dirty=False
+        self.changed_paths=set();self.full_refresh=True;self.rendered_data=None;self.row_values=[];self.details_value=None
 
     def files_changed(self,*args):
         self.dirty=True
+        self.changed_paths.update(str(p) for p in args if p)
+        if not args:self.full_refresh=True
         if self.isVisible() and not self.timer.isActive():self.timer.start()
 
     def showEvent(self,event):
@@ -203,30 +212,43 @@ class GroupDashboard(QtWidgets.QWidget):
         identity=(state.get('queue_id'),state.get('folder'))
         if self.state is None or identity!=(self.state.get('queue_id'),self.state.get('folder')):
             self.generation+=1;self.selected=None;self.snapshot=None;self.rendered_group=None;self.store=ResultStore()
+            self.changed_paths.clear();self.full_refresh=True;self.rendered_data=None;self.row_values=[]
         self.state=deepcopy(state);self.pending=(self.generation,self.state)
         self.heading.setText(f"Queue · {state['status']} · 그룹별 독립 누적")
         self.launch()
 
     def poll(self):
         if not self.isVisible():return
-        if self.state and self.dirty and not self.pending:
-            self.dirty=False
+        if self.state and self.dirty:
             self.pending=(self.generation,self.state);self.launch()
 
     def launch(self):
         if self.closed or self.pending is None or self.still_running():return
         generation,state=self.pending;self.pending=None
-        self.reader=SnapshotReader(self.store,state,self)
+        paths=None if self.full_refresh else set(self.changed_paths)
+        self.changed_paths.clear();self.full_refresh=False;self.dirty=False
+        self.reader=SnapshotReader(self.store,state,self,changed_paths=paths)
+        self.reader.generation=generation
         self.reader.loaded.connect(lambda snapshot,g=generation:self.loaded(g,snapshot))
         reader=self.reader
-        self.reader.failed.connect(self.warning.setText);self.reader.finished.connect(lambda:self.reader_finished(reader));self.reader.start()
+        self.reader.failed.connect(lambda message,g=generation:self.read_failed(g,message))
+        self.reader.finished.connect(lambda:self.reader_finished(reader));self.reader.start()
+
+    def read_failed(self,generation,message):
+        if self.closed or generation!=self.generation:return
+        self.warning.setText(message);self.full_refresh=True
 
     def reader_finished(self,reader):
-        if not self.closed:
+        if not self.closed and reader.generation==self.generation:
             current=set(self.watcher.directories()+self.watcher.files())
             target=set(getattr(reader,'watch_paths',()))
             if current-target:self.watcher.removePaths(sorted(current-target))
-            if target-current:self.watcher.addPaths(sorted(target-current))
+            if target-current:
+                added=target-current
+                failed=set(self.watcher.addPaths(sorted(added)))
+                # Close the initial read -> watch-registration gap once. A save
+                # in that gap otherwise has no listener to report its change.
+                if added-failed:self.files_changed(*sorted(added-failed))
         if self.reader is reader:self.reader=None
         reader.deleteLater();self.launch()
 
@@ -244,10 +266,8 @@ class GroupDashboard(QtWidgets.QWidget):
         with QtCore.QSignalBlocker(self.groups):
             while self.groups.count()>len(groups):self.groups.takeItem(self.groups.count()-1)
             for index,g in enumerate(groups):
-                cycles={s.get('group_iteration',s['job_repeat']) for s in g['steps']}
-                done=sum(all(s['status']=='completed' for s in g['steps'] if s.get('group_iteration',s['job_repeat'])==c) for c in cycles)
-                status='실행 중' if any(s['status']=='running' for s in g['steps']) else '실패' if any(s['status']=='failed' for s in g['steps']) else '완료' if done==len(cycles) else '대기/중단'
-                text=f"{g['name']}\n전체 반복 {g['iteration']} · {status} · {done}/{len(cycles)}회 완료"
+                done,total,active,status=g['_progress']
+                text=f"{g['name']}\n전체 반복 {g['iteration']} · {status} · {done}/{total}회 완료"
                 if index>=self.groups.count():self.groups.addItem(text)
                 elif self.groups.item(index).text()!=text:self.groups.item(index).setText(text)
             self.groups.setCurrentRow(keys.index(self.selected) if self.selected in keys else -1)
@@ -261,8 +281,12 @@ class GroupDashboard(QtWidgets.QWidget):
         group=next((g for g in self.snapshot['groups'] if g['key']==self.selected),None) if self.snapshot else None
         if group is None:
             self.clear_panels()
+            self.rendered_group=None;self.rendered_data=None;self.row_values=[];self.details_value=None
             self.panels={};self.group_title.clear();self.table.setRowCount(0);self.details.clear();self.progress.setValue(0);return
         identity=(self.generation,self.selected)
+        if self.rendered_group==identity and self.rendered_data is group:return
+        if self.rendered_group!=identity:self.row_values=[]
+        self.rendered_data=group
         slots=group['slots'];keys=[(s['job_id'],s['kind'],s['profile']) for s in slots]
         if self.rendered_group!=identity or set(keys)!=set(self.panels):
             previous=self.monitor_tabs.currentIndex()
@@ -286,27 +310,16 @@ class GroupDashboard(QtWidgets.QWidget):
             if sum(p.title()==label for p in self.panels.values())>1:label+=' · '+panel.slot['job_id'][:6]
             self.monitor_tabs.setTabText(i,label)
         self.group_title.setText(f"{group['name']} · 전체 반복 {group['iteration']}\n그룹/Queue 항목별 누적 · 설정이 달라진 결과는 별도로 표시합니다.")
-        cycles={s.get('group_iteration',s['job_repeat']) for s in group['steps']}
-        done=sum(all(s['status']=='completed' for s in group['steps'] if s.get('group_iteration',s['job_repeat'])==c) for c in cycles)
-        active=next((s['name'] for s in group['steps'] if s['status']=='running'),'')
-        self.progress.setRange(0,len(cycles));self.progress.setValue(done);self.progress.setFormat(f'{done}/{len(cycles)}회 완료'+(' · '+active if active else ''))
+        done,total,active,status=group['_progress']
+        self.progress.setRange(0,total);self.progress.setValue(done);self.progress.setFormat(f'{done}/{total}회 완료'+(' · '+active if active else ''))
         self.group=group;selected=self.table.currentRow();self.table.setRowCount(len(group['steps']))
-        records_by_step={}
-        for slot in slots:
-            for record in slot['records']:records_by_step.setdefault(record['step_id'],[]).append(record)
-        for i,s in enumerate(group['steps']):
-            records=records_by_step.get(s['step_id'],[]);parts=[]
-            for r in records:
-                if r['kind']=='ion' and r['samples']:parts.append(r['samples'][-1]['decision']+f" ({len(r['samples'])} measurements)")
-                elif r['kind']=='spam':
-                    f=r['analysis'].get('spam_fidelity');parts.append((r['chamber'] or s['name'])+' '+(f'{f:.2%}' if f is not None else '—'))
-                elif is_ent(r['kind']):parts.append(r['_summary'] if '_summary' in r else f"{sum(b['heralded'] for b in r['batches'])} herald / {sum(b['attempts'] for b in r['batches']):,} trials")
-            if not parts:parts=[s.get('result',{}).get('reason',s.get('reason',''))]
-            values=[s.get('group_iteration',s['job_repeat']),s['name'],s['job_repeat'],s['status'],' · '.join(parts),f"{s['elapsed_s']:.2f}" if 'elapsed_s' in s else '']
+        for i,values in enumerate(group['_rows']):
+            if i<len(self.row_values) and self.row_values[i]==values:continue
             for col,v in enumerate(values):
                 old=self.table.item(i,col);text=str(v)
                 if old is None:self.table.setItem(i,col,QtWidgets.QTableWidgetItem(text))
                 elif old.text()!=text:old.setText(text)
+        self.row_values=group['_rows']
         if 0<=selected<self.table.rowCount():self.table.selectRow(selected)
         self.show_details()
 
@@ -316,7 +329,10 @@ class GroupDashboard(QtWidgets.QWidget):
 
     def show_details(self):
         i=self.table.currentRow()
-        self.details.setPlainText(json.dumps(self.group['steps'][i],ensure_ascii=False,indent=2)[:30000] if hasattr(self,'group') and 0<=i<len(self.group['steps']) else '')
+        value=self.group['steps'][i] if hasattr(self,'group') and 0<=i<len(self.group['steps']) else None
+        if value!=self.details_value:
+            self.details_value=deepcopy(value)
+            self.details.setPlainText(json.dumps(value,ensure_ascii=False,indent=2)[:30000] if value is not None else '')
 
     def still_running(self):return self.reader is not None and self.reader.isRunning()
     def shutdown(self):

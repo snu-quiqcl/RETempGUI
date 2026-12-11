@@ -47,6 +47,10 @@ class QueueMonitor(QtWidgets.QWidget):
         from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
         self.figure=Figure(figsize=(8,2));self.axis=self.figure.subplots();self.canvas=FigureCanvasQTAgg(self.figure);layout.addWidget(self.canvas,1)
         self.details=QtWidgets.QPlainTextEdit();self.details.setReadOnly(True);self.details.setMaximumHeight(170);layout.addWidget(self.details)
+        self.overview_dirty=False;self.row_values=[];self.metric_keys=None;self.details_value=None;self.plot_values=None
+        self.line,=self.axis.plot([],[],'o-')
+        self.axis.grid(True,alpha=.3);self.figure.subplots_adjust(left=.12,right=.97,bottom=.25,top=.95)
+        self.views.currentChanged.connect(self.view_changed)
     def accept_live(self,state):
         if getattr(self.parent(),'_closing',False):self.shutdown();return
         self.latest=state
@@ -71,47 +75,73 @@ class QueueMonitor(QtWidgets.QWidget):
     def showEvent(self,event):
         super().showEvent(event)
         if self.pending_view is not None and not self.closed:self.update_timer.start(0)
+        if self.views.currentIndex()==1:self.refresh_overview()
     def hideEvent(self,event):
         self.update_timer.stop()
         super().hideEvent(event)
     def show_current(self):
         self.follow=True
-        if self.latest:self.show_manifest(self.latest)
+        if self.latest:
+            self.dashboard.full_refresh=True;self.show_manifest(self.latest)
+    def show_saved(self,state):
+        # An explicit reopen is a full validation, even for the same Queue.
+        self.dashboard.full_refresh=True;self.show_manifest(state)
     def show_manifest(self,state):
         self.pending_view=None;self.update_timer.stop()
         self.dashboard.accept(state)
-        self.current=state;steps=state['steps'];counts={s:sum(p['status']==s for p in steps) for s in ('completed','failed','cancelled','running','pending','skipped')}
+        self.current=state;self.overview_dirty=True
+        if self.views.currentIndex()==1 and self.isVisible():self.refresh_overview()
+    def view_changed(self,index):
+        if index==1:self.refresh_overview()
+    def refresh_overview(self):
+        if not self.current or not self.overview_dirty:return
+        self.overview_dirty=False;state=self.current;steps=state['steps']
+        from collections import Counter
+        counts=Counter(p['status'] for p in steps)
         self.status.setText(f"{state['status']} · 성공 {counts['completed']} / 실패 {counts['failed']} / 취소 {counts['cancelled']} / 건너뜀 {counts['skipped']} / 실행 {counts['running']} / 대기 {counts['pending']} · {state.get('folder','')}"+(' · '+state['error'] if state.get('error') else ''))
         selected=self.table.currentRow();self.table.setRowCount(len(steps))
+        rows=[]
         for i,p in enumerate(steps):
-            values=[p['step_id'],p['name'],p['iteration'],p['job_repeat'],p['status'],f"{p['elapsed_s']:.3f}" if 'elapsed_s' in p else '',p.get('result',{}).get('reason',p.get('reason','')),p.get('group_name',''),f"{p['group_iteration']}/{p['group_repeat']}" if 'group_iteration' in p else '']
+            values=tuple(map(str,[p['step_id'],p['name'],p['iteration'],p['job_repeat'],p['status'],f"{p['elapsed_s']:.3f}" if 'elapsed_s' in p else '',p.get('result',{}).get('reason',p.get('reason','')),p.get('group_name',''),f"{p['group_iteration']}/{p['group_repeat']}" if 'group_iteration' in p else '']))
+            rows.append(values)
+            if i<len(self.row_values) and self.row_values[i]==values:continue
             for j,v in enumerate(values):
                 old=self.table.item(i,j);text=str(v)
                 if old is None:self.table.setItem(i,j,QtWidgets.QTableWidgetItem(text))
                 elif old.text()!=text:old.setText(text)
+        self.row_values=rows
         keys=sorted({k for p in steps for k,v in p.get('result',{}).get('metrics',{}).items() if isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v)})
-        choice=self.metric.currentData()
-        with QtCore.QSignalBlocker(self.metric):
-            self.metric.clear();self.metric.addItem('실행 시간 (s)','elapsed_s')
-            for k in keys:self.metric.addItem(k,'metric:'+k)
-            index=self.metric.findData(choice);self.metric.setCurrentIndex(max(0,index))
+        if keys!=self.metric_keys:
+            self.metric_keys=keys;choice=self.metric.currentData()
+            with QtCore.QSignalBlocker(self.metric):
+                self.metric.clear();self.metric.addItem('실행 시간 (s)','elapsed_s')
+                for k in keys:self.metric.addItem(k,'metric:'+k)
+                index=self.metric.findData(choice);self.metric.setCurrentIndex(max(0,index))
         if 0<=selected<len(steps):self.table.selectRow(selected)
         self.selection();self.draw()
     def draw(self):
         if not self.current:return
+        if self.views.currentIndex()!=1:
+            self.overview_dirty=True;return
         key=self.metric.currentData();x=[];y=[]
         for i,p in enumerate(self.current['steps']):
             v=p.get('elapsed_s') if key=='elapsed_s' else p.get('result',{}).get('metrics',{}).get((key or '')[7:])
             if isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v):x.append(i+1);y.append(v)
-        self.axis.clear();self.axis.plot(x,y,'o-');self.axis.set(xlabel='Execution step',ylabel=self.metric.currentText());self.axis.grid(True,alpha=.3);self.figure.subplots_adjust(left=.12,right=.97,bottom=.25,top=.95);self.canvas.draw_idle()
+        values=(key,x,y)
+        if values==self.plot_values:return
+        self.plot_values=values;self.line.set_data(x,y);self.axis.relim();self.axis.autoscale_view()
+        self.axis.set(xlabel='Execution step',ylabel=self.metric.currentText());self.canvas.draw_idle()
     def selection(self):
         i=self.table.currentRow()
-        if self.current and 0<=i<len(self.current['steps']):self.details.setPlainText(json.dumps(self.current['steps'][i],ensure_ascii=False,indent=2)[:50000])
+        value=self.current['steps'][i] if self.current and 0<=i<len(self.current['steps']) else None
+        if value!=self.details_value:
+            self.details_value=deepcopy(value)
+            self.details.setPlainText(json.dumps(value,ensure_ascii=False,indent=2)[:50000] if value is not None else '')
     def open_manifest(self):
         if self.reader is not None and self.reader.isRunning():return
         path,_=QtWidgets.QFileDialog.getOpenFileName(self,'Open Queue manifest','','Queue (queue_manifest.json)')
         if path:
-            self.follow=False;self.pending_view=None;self.update_timer.stop();self.reader=ManifestReader(path,self);self.reader.loaded.connect(self.show_manifest);self.reader.failed.connect(self.status.setText);self.reader.start()
+            self.follow=False;self.pending_view=None;self.update_timer.stop();self.reader=ManifestReader(path,self);self.reader.loaded.connect(self.show_saved);self.reader.failed.connect(self.status.setText);self.reader.start()
     def open_folder(self):
         if not self.current:return
         if not self.current.get('folder'):return

@@ -1,5 +1,10 @@
 Remote entanglement tab
 
+Optional batch-start Ion Check (both mirror geometries, standalone and Queue):
+see RE_ION_CHECK_KO.md for controls, gate decisions, cleanup and result records.
+Its separate three-row FIFO prefix is present only when enabled; the original
+RE payload and disabled sequence remain unchanged.
+
 Open an FPGA device in RETempGUI: Entanglement appears next to HOM.
 Run Entanglement starts immediately. Add to Queue freezes the current settings.
 An external workflow must configure the microwave generator first; this tab

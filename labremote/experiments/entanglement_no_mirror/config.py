@@ -8,6 +8,7 @@ from labremote.experiments.characterization.shared.config import read, save
 from labremote.configuration.paths import CONFIG_ROOT
 from labremote.devices.fpga.controller import hd, OUTPUTS
 from labremote.devices.fpga.auxiliary import resolve as resolve_aux, validate as validate_aux
+from labremote.experiments.entanglement.ion_guard import normalize, extra_time_s
 
 ROOT = CONFIG_ROOT / 'operations/entanglement_no_mirror'
 FIELDS = [
@@ -39,7 +40,7 @@ CLEANUP_LEVELS = dict(MW_A=0, MW_C=0,
 
 def defaults():
     from labremote.configuration.default_profiles import read_default
-    return read_default('entanglement_no_mirror')
+    return normalize(read_default('entanglement_no_mirror'))
 
 def nominal_trials(c):
     return c['groups_per_loop'] * c['inner_trials'] * c['fpga_loops']
@@ -55,6 +56,7 @@ def resolved_outputs(c=None):
 from labremote.devices.fpga.routing import scoped
 @scoped('entanglement_no_mirror')
 def validate(c):
+    c = normalize(c)
     if not EDITING.get():
         for roles, suffix in [(('PMTA','PMTC','SYNC'),'_stopwatch_result'), (('PMTFA','PMTFC'),'_counter_result')]:
             if len({getattr(hd, role+suffix) for role in roles}) != len(roles):
@@ -72,7 +74,7 @@ def validate(c):
         unit = .02 if k.startswith('pi_') else .01
         if not math.isclose(c[k]/unit, round(c[k]/unit), abs_tol=1e-7, rel_tol=0):
             raise ValueError(f'{k} must be a multiple of {unit}')
-    if c['timeout_s'] <= (c['detection_ea_us']+c['detection_ec_us']+2*c['aom_off_us'])/1e6 + 1:
+    if c['timeout_s'] <= (c['detection_ea_us']+c['detection_ec_us']+2*c['aom_off_us'])/1e6 + extra_time_s(c) + 1:
         raise ValueError('Timeout must exceed both detections, AOM waits and communication margin')
     if not EDITING.get():
         for name, info in resolved_outputs().items():

@@ -158,7 +158,7 @@ GUI에서 냉각/검출 반복, 초기화·검출·AOM off wait, half π pulse, 
 
 제공된 `sequencer_spam.py`의 두 조건, 즉 **MW pulse 없음(target 0)** 및 **π pulse(target 1)**을 각 N_repeat에서 순서대로 반복합니다. 여기서 MW off는 FPGA gate에 pulse를 주지 않는다는 뜻이며 발생기 출력 OFF가 아닙니다.
 
-기존 저장 기본값은 cooling 500 us×2이며 연속 실행의 3.5ms 기준에는 미달하므로 직접 조정해야 합니다. 나머지는 init 1.5 us, detection 80 us, AOM wait 0.5 us, batch당 500 attempts, 상태별 10회 반복입니다. π pulse는 원본의 EA=76.77 us, EC=59.96 us를 사용합니다. 조건별 attempts는 기본 5,000회입니다.
+기존 저장 기본값은 cooling 500 us×2와 detection 80 us의 합이 1.08ms로, SPAM 연속 실행의 3.5ms/행 기준에는 미달하므로 직접 조정해야 합니다. 검사는 `cooling × cooling repeats + detection`으로 계산합니다. 나머지는 init 1.5 us, AOM wait 0.5 us, batch당 500 attempts, 상태별 10회 반복입니다. π pulse는 원본의 EA=76.77 us, EC=59.96 us를 사용합니다. 조건별 attempts는 기본 5,000회입니다.
 
 원본의 사전선별 코드가 주석 처리되어 있으므로 이를 새로 활성화하지 않았습니다. 현재 시퀀스에서는 보통 N_success=N_average입니다. 연속 FIFO는 상태/배치/shot 식별자를 검증하며 모든 final detection shot을 저장합니다. 각 상태의 shots와 전체 반복은 하나의 측정 프로그램 안에서 실행합니다. 0 photon은 유효 데이터로 유지하고 batch 경계를 보존합니다.
 
@@ -212,4 +212,4 @@ SPAM의 수집 중/종료 그래프는 같은 표시 방식을 사용합니다. 
 
 ## 장비별 큐·연속 실행 변경
 
-Rabi·SPAM의 단독 실행과 Queue는 3.5ms/행 사전 검사와 전체 실행 timeout을 공통으로 사용합니다. 기존 Queue는 다시 만들 필요가 없지만 냉각과 timeout 설정은 확인해야 합니다. Raw FIFO 형식과 중단 데이터, UI 갱신·장비 큐 정책은 [상세 안내](DEVICE_FIFO_AND_CONTINUOUS_ACQUISITION_KO.md)를 참고하세요.
+Rabi·SPAM의 단독 실행과 Queue는 `cooling × cooling repeats + detection >= 3.5ms`/행 사전 검사와 전체 실행 timeout을 공통으로 사용합니다. 기존 Queue는 다시 만들 필요가 없지만 냉각·검출시간과 timeout 설정은 확인해야 합니다. Raw FIFO 형식과 중단 데이터, UI 갱신·장비 큐 정책은 [상세 안내](DEVICE_FIFO_AND_CONTINUOUS_ACQUISITION_KO.md)를 참고하세요.

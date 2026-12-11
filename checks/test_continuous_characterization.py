@@ -17,8 +17,9 @@ from labremote.runtime.errors import OperationCancelled,AcquisitionTimeout
 
 def configuration(kind,dual=False):
     c=settings(kind,AUX)
-    c.update(T_cool=50000,T_cool_repeat=7,N_average=3,timeout_s=60.)
-    if kind=='spam':c['N_repeat']=2
+    # Both entry paths must accept 3.0 ms cooling + 0.5 ms detection.
+    c.update(T_cool=50000,T_cool_repeat=6,T_det=50000,N_average=3,timeout_s=60.)
+    if kind=='spam':c.update(N_repeat=2)
     if dual:c['detector_count']=2;c['roles']['PMT2']='signal:PMTFC'
     return c
 
@@ -61,7 +62,7 @@ class ProgramTests(unittest.TestCase):
 
     def test_boundary_and_timeout_are_checked_before_hardware(self):
         for kind in ('rabi','spam'):
-            c=configuration(kind);preflight(kind,c)
+            c=configuration(kind);c.update(T_cool_repeat=7,T_det=0);preflight(kind,c)
             c['T_cool']=49999
             with self.assertRaisesRegex(ValueError,'3.5'):preflight(kind,c)
             with self.assertRaises(ValueError):run(Mock(),kind,c,threading.Event(),Mock(),Mock())
@@ -69,6 +70,21 @@ class ProgramTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'entire run'):preflight(kind,c)
         # Other experiments keep their own capacity/timeout checks.
         preflight('ramsey',{'T_cool':0})
+
+    def test_detection_is_added_once_per_row_for_one_or_two_pmts(self):
+        for kind in ('rabi','spam'):
+            for dual in (False,True):
+                with self.subTest(kind=kind,dual=dual):
+                    c=configuration(kind,dual);original=deepcopy(c)
+                    preflight(kind,c)  # 300000 + 50000 = 350000 clocks, exactly 3.5 ms.
+                    self.assertEqual(c,original)
+                    c['T_det']-=1
+                    with self.assertRaisesRegex(ValueError,r'cooling \+ detection.*3\.5'):
+                        preflight(kind,c)
+                    controller=Mock()
+                    with self.assertRaises(ValueError):run(controller,kind,c,threading.Event(),Mock(),Mock())
+                    self.assertEqual(controller.mock_calls,[])
+                    c['T_det']+=2;preflight(kind,c)
 
     def test_malformed_chunk_preserves_valid_prefix_and_invalid_tail(self):
         c=configuration('rabi');wire=[];records=[]
@@ -224,6 +240,22 @@ class EntryPointTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'3.5'):
                     run_workflow(bindings,lambda devices:getattr(devices.fpga(self.worker.name),'run_'+kind)('EA',settings=c,directory=self.path).wait(),fpga_id=self.worker.name)
         self.assertEqual(self.controller.device.starts,0);self.assertEqual(self.controller.cleanups,0)
+
+    def test_spam_2d_checks_combined_cooling_detection_at_all_corners(self):
+        axis=lambda parameter,a,b:dict(family='spam',device='',channel='',parameter=parameter,start=a,stop=b,points=2,settle_s=0)
+        with m.scope(PROFILE,'spam'):
+            c=dict(schema_version=1,experiment='spam_2d',spam=configuration('spam'),
+                   x=axis('T_cool',500,550),y=axis('T_det',500,600),restore=False)
+            runner=self.worker.spam_scan_runner
+            with patch.object(type(runner),'launch') as launch:
+                runner.start(c,{},directory=self.path)
+                launch.assert_called_once()
+            c['y']['start']=499.99
+            with patch.object(type(runner),'launch') as launch:
+                with self.assertRaisesRegex(ValueError,r'cooling \+ detection.*3\.5'):
+                    runner.start(c,{},directory=self.path)
+                launch.assert_not_called()
+            self.assertEqual(self.controller.device.starts,0);self.assertEqual(self.controller.cleanups,0)
 
     def test_waiting_for_fpga_does_not_consume_acquisition_timeout(self):
         from labremote.api.devices import device_api

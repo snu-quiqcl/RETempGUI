@@ -16,7 +16,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
                    cooling_us=5.0, initialization_us=1.0,
                    decay_lower_a=86, decay_lower_c=86,
                    coincidence_half_window_bins=10, aom_off_us=.30, stopwatch_wait_us=.21,
-                   aux=None):
+                   aux=None, ion_check=None):
     if basis not in ('zz', 'mw_detuned'):
         raise ValueError('basis must be zz or mw_detuned')
     for value in (groups_per_loop, fpga_loops, inner_trials):
@@ -203,6 +203,8 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
                       [(hd.MW_A_out, 0), (hd.MW_C_out, 0)], 'MW OFF at batch start')
     s.set_output_port(hd.counter_control_port,
                       [(hd.PMTFA_counter_enable, 0), (hd.PMTFC_counter_enable, 0)])
+    from labremote.experiments.entanglement.ion_guard import emit
+    emit(s, hd, ion_check, aux, waiting_time_for_AOM_off)
     s.set_output_port(hd.external_control_port,
                       [(hd.AOMA_out, 1), (hd.AOMC_out, 1),
                        (hd.EOM_7GA1_out, 1), (hd.EOM_7GA2_out, 1),
@@ -406,5 +408,6 @@ def build_program(settings):
             'initialization_us', 'decay_lower_a', 'decay_lower_c',
             'coincidence_half_window_bins', 'aom_off_us', 'stopwatch_wait_us')
     return build_sequence(**{k:c[k] for k in keys},
+        ion_check=c['ion_check'],
         aux=c.get('fpga_mapping', {}).get('AUX'),
         half_pi_ea_us=c['pi_ea_us']/2, half_pi_ec_us=c['pi_ec_us']/2)

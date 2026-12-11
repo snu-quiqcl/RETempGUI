@@ -31,16 +31,18 @@ class EntanglementTab(QtWidgets.QWidget):
         scroll=QtWidgets.QScrollArea(); scroll.setWidgetResizable(True); scroll.setMinimumWidth(355); split.addWidget(scroll)
         self.settings_panel=QtWidgets.QWidget(); scroll.setWidget(self.settings_panel); form=QtWidgets.QFormLayout(self.settings_panel)
         from .parameters import add_fields
-        self.basis,self.fields=add_fields(form,self.config_module)
+        self.basis,self.fields,self.ion_check=add_fields(form,self.config_module)
         self.trial_note=QtWidgets.QLabel(); self.trial_note.setWordWrap(True); form.addRow(self.trial_note)
         self.phase_note=QtWidgets.QLabel(); self.phase_note.setWordWrap(True); form.addRow(self.phase_note)
         for box in self.fields.values():box.valueChanged.connect(self.update_trials)
         self.basis.currentIndexChanged.connect(self.update_trials)
+        self.ion_check.changed.connect(self.update_trials)
         from labremote.ui.experiment_mapping import MappingEditor
         self.mapping=MappingEditor(worker,self.experiment,dict(basis='zz'),parent=self);form.addRow(self.mapping)
         self.basis.currentIndexChanged.connect(lambda:self.mapping.set_settings(dict(self.mapping.apply({}),basis=self.basis.currentData())))
         bind_restore(self.basis, changed=lambda:self.mapping.set_settings(dict(self.mapping.apply({}),basis=self.basis.currentData())))
-        for field in (self.basis,*self.fields.values()):bind_restore(field, finished=self.update_trials)
+        bind_restore(self.ion_check.enabled, changed=self.ion_check.refresh)
+        for field in (self.basis,*self.fields.values(),self.ion_check.enabled,*self.ion_check.fields.values()):bind_restore(field, finished=self.update_trials)
         mapping_note=QtWidgets.QLabel(self.mapping_note)
         mapping_note.setWordWrap(True); form.addRow(mapping_note)
         for text,fn in [('Load settings',self.load),('Save settings',self.save),('Save settings as…',self.save_as)]:
@@ -90,11 +92,13 @@ class EntanglementTab(QtWidgets.QWidget):
     def populate(self,c):
         c=self.config_module.validate(c)
         self.mapping.set_settings(c)
+        self.ion_check.populate(c['ion_check'])
         for k,b in self.fields.items():b.setValue(c[k])
         self.basis.setCurrentIndex(self.basis.findData(c['basis'])); self.update_trials()
 
     def value(self):
         return self.config_module.validate(self.mapping.apply(dict(schema_version=1,basis=self.basis.currentData(),**self.settings_tags,
+            ion_check=self.ion_check.value(),
             **{k:b.value() for k,b in self.fields.items()})))
 
     def load(self):
@@ -178,7 +182,8 @@ class EntanglementTab(QtWidgets.QWidget):
             try:
                 from labremote.experiments.entanglement.storage import load_result
                 result,c,data=load_result(path)
-                self.plot=None; self.render(data,c); self.status.setText(result['status']+f" · Aborted batches: {result.get('aborted_batches',0)} · "+path)
+                self.plot=None; self.render(data,c); self.status.setText(result.get('reason') or result['status'])
+                self.status.setText(self.status.text()+f" · Aborted batches: {result.get('aborted_batches',0)} · "+path)
             except Exception as exc:self.status.setText(str(exc))
 
     def shutdown(self):

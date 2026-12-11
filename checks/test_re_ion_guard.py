@@ -1,0 +1,267 @@
+"""Offline bytecode, acquisition, saved Queue and settings tests for RE guards."""
+import json
+import threading
+import unittest
+from copy import deepcopy
+from importlib import import_module
+from pathlib import Path
+from unittest.mock import Mock, patch
+from types import SimpleNamespace
+from checks import test_continuous_characterization as continuous
+from checks.test_measurement_aux import PROFILE, AUX, APP, settings, build, simulate, level, m
+from labremote.experiments.entanglement import ion_guard
+
+EXPERIMENTS=('entanglement','entanglement_no_mirror')
+PASS=((7,7),(7,7))
+EA_FAIL=((5,5),(7,7))
+EC_FAIL=((7,7),(5,5))
+
+
+def configuration(exp):
+    c=settings(exp,AUX)
+    c['ion_check']=dict(enabled=True,ea_us=1000.,ec_us=2000.,threshold_ea=10,threshold_ec=10)
+    return c
+
+
+def upload(exp, counts, *, malformed=False):
+    """Upload real compiled instructions to the mock controller, simulate FIFO."""
+    iterator=iter(counts)
+    def prepare(c):
+        program=build(exp,c);_,rows=simulate(program,guard_counts=next(iterator))
+        if malformed:rows[2][0]=99
+        class Upload:
+            def program(self,show,target):
+                program.program(show=show,target=target)
+                target.rows=deepcopy(rows);target.stopped=True
+        return Upload()
+    return patch('labremote.experiments.'+exp+'.acquisition.build_program',side_effect=prepare)
+
+
+class SequenceTests(unittest.TestCase):
+    def test_checks_gate_real_re_and_leave_cleanup_outputs(self):
+        for exp in EXPERIMENTS:
+            for basis in ('zz','mw_detuned'):
+                for counts,failed in ((PASS,None),(EA_FAIL,'EA'),(EC_FAIL,'EC')):
+                    with self.subTest(exp=exp,basis=basis,failed=failed),m.scope(PROFILE,exp):
+                        c=configuration(exp);c['basis']=basis
+                        p=build(exp,c);events,rows=simulate(p,guard_counts=counts)
+                        result=ion_guard.decode(rows[:3],c)
+                        self.assertEqual(result['failed_chamber'],failed)
+                        on=[e for e in events if e[1]<p.label_dict['ion_check_passed'] and
+                            e[4]==m.hd.counter_control_port and e[5]&(1<<m.hd.PMTFA_counter_enable)]
+                        self.assertEqual(len(on),1 if failed=='EA' else 2)
+                        for event,chamber in zip(on,('EA','EC')):
+                            expected=dict(AOMA=int(chamber=='EA'),AOMC=int(chamber=='EC'),
+                                EOM_7GA1=int(chamber=='EA'),EOM_7GA2=int(chamber=='EA'),
+                                EOM_7GC1=int(chamber=='EC'),EOM_7GC2=int(chamber=='EC'),
+                                AOMB=0,AOMM=0,MW_A=0,MW_C=0,EOM_2GA=0,EOM_2GC=0,TRIG=0)
+                            for role,value in expected.items():self.assertEqual(level(event,m.OUTPUTS[role]),value,role)
+                        for event in events:
+                            if on[0][0]<=event[0]<=on[-1][0]:self.assertEqual(level(event,m.OUTPUTS[AUX]),0)
+                            if exp.endswith('no_mirror'):
+                                for role in ('CCD_EA','CCD_EC'):
+                                    _,port,bit=m.OUTPUTS[role]
+                                    self.assertFalse(event[4]==port and event[6]&(1<<bit))
+                        if failed:
+                            self.assertEqual(len(rows),3)
+                            self.assertFalse(any(level(e,m.OUTPUTS['TRIG']) for e in events))
+                            cfg=import_module('labremote.experiments.'+exp+'.config')
+                            for role,value in cfg.CLEANUP_LEVELS.items():self.assertEqual(level(events[-1],m.OUTPUTS[role]),value)
+                            self.assertEqual(level(events[-1],m.OUTPUTS[AUX]),1)
+                            if failed=='EA':self.assertIsNone(result['measurements']['EC'])
+                        else:
+                            old=deepcopy(c);old.pop('ion_check')
+                            self.assertEqual(rows[3:],simulate(build(exp,old))[1])
+                            decode=import_module('labremote.experiments.'+exp+'.acquisition').decode
+                            self.assertTrue(decode(rows[3:],c)['heralded'])
+
+    def test_strict_sum_comparison_across_16_bit_carry(self):
+        cases=[((0,0),0,False),((1,0),0,True),((32767,32768),65535,False),
+               ((32768,32768),65535,True),((32768,32768),65536,False),
+               ((32768,32769),65536,True),((65535,65535),131069,True),
+               ((65535,65535),131070,False),((65535,1),70000,False)]
+        for exp in EXPERIMENTS:
+            with m.scope(PROFILE,exp):
+                for pair,threshold,passed in cases:
+                    c=configuration(exp);c['ion_check'].update(threshold_ea=threshold,threshold_ec=threshold)
+                    _,rows=simulate(build(exp,c),guard_counts=(pair,pair))
+                    self.assertEqual(ion_guard.decode(rows[:3],c)['passed'],passed,(pair,threshold))
+
+    def test_guard_decoder_rejects_corrupt_or_inconsistent_data(self):
+        c=configuration('entanglement');valid=[[7,7,1,102],[7,7,1,103],[1,0,0,104]]
+        bad=[]
+        for i,j,value in [(0,3,100),(2,0,2),(2,1,9),(2,2,1),(0,0,0),(0,2,0)]:
+            rows=deepcopy(valid);rows[i][j]=value;bad.append(rows)
+        bad.extend([valid[:2],valid+[valid[0]]])
+        for rows in bad:
+            with self.assertRaises(ValueError):ion_guard.decode(rows,c)
+
+
+class SettingsTests(unittest.TestCase):
+    def test_existing_queue_item_can_enable_guard_without_reloading_source(self):
+        from labremote.runtime.workflow_queue import freeze_job
+        from labremote.ui.workflow_parameters import WorkflowJobDialog
+        root=Path(__file__).resolve().parents[1]
+        for exp in EXPERIMENTS:
+            c=configuration(exp);legacy=deepcopy(c);legacy.pop('ion_check')
+            job=freeze_job(root/('labremote/experiments/'+exp+'/workflow.py'),
+                           parameters=dict(fpga=PROFILE.device_id,settings=legacy))
+            job['fpga_profiles']={PROFILE.device_id:PROFILE.document()}
+            dialog=WorkflowJobDialog(job)
+            try:
+                self.assertEqual(dialog.error.text(),'')
+                panel=dialog.editor.ion_check
+                for key,box in panel.fields.items():box.setValue(c['ion_check'][key])
+                panel.enabled.setChecked(True)
+                dialog.tabs.setCurrentIndex(dialog.json_index);dialog.tabs.setCurrentIndex(0)
+                self.assertFalse(dialog.reload.isChecked());dialog.accept()
+                self.assertEqual(dialog.result(),dialog.Accepted,dialog.error.text())
+                self.assertEqual(dialog.job['source'],job['source'])
+                self.assertEqual(dialog.job['parameters']['settings']['ion_check'],c['ion_check'])
+                reopened=WorkflowJobDialog(dialog.job)
+                try:self.assertEqual(reopened.editor.ion_check.value(),c['ion_check'])
+                finally:reopened.close();reopened.deleteLater()
+            finally:dialog.close();dialog.deleteLater();APP.processEvents()
+
+    def test_old_settings_and_shared_queue_controls_roundtrip(self):
+        from labremote.ui.workflow_parameters import EntanglementParameters
+        from labremote.configuration.experiment_settings import pack,unpack
+        for exp in EXPERIMENTS:
+            with m.scope(PROFILE,exp):
+                cfg=import_module('labremote.experiments.'+exp+'.config')
+                c=configuration(exp);legacy=deepcopy(c);legacy.pop('ion_check')
+                normalized=cfg.validate(legacy)
+                self.assertFalse(normalized.pop('ion_check')['enabled']);self.assertEqual(normalized,legacy)
+                self.assertEqual(unpack(pack(c)),c)
+                panel=EntanglementParameters(config_module=cfg)
+                panel.populate(dict(fpga=PROFILE.device_id,settings=c))
+                self.assertEqual(panel.parameters({'settings':c})['settings'],c)
+                panel.populate(dict(settings=legacy))
+                panel.ion_check.enabled.setChecked(True)
+                with self.assertRaisesRegex(ValueError,'configure'):panel.parameters({})
+                panel.close();panel.deleteLater();APP.processEvents()
+
+
+class AcquisitionTests(unittest.TestCase):
+    def test_third_batch_rejection_stops_remaining_seven_and_preserves_first_two(self):
+        for exp in EXPERIMENTS:
+            with m.scope(PROFILE,exp):
+                c=configuration(exp);c['batches']=10
+                controller=continuous.Controller();received=[];events=[];cleaned=[]
+                run=import_module('labremote.experiments.'+exp+'.acquisition').run
+                with upload(exp,[PASS,PASS,EC_FAIL]):
+                    result=run(controller,c,threading.Event(),Mock(),received.append,cleaned.append,events.append)
+                self.assertEqual(controller.device.starts,3);self.assertEqual(controller.cleanups,2)
+                self.assertEqual(len(received),2);self.assertEqual(result['skipped_batches'],7)
+                self.assertEqual(result['failed_batch'],2);self.assertEqual(cleaned,['completed'])
+                self.assertEqual(events[-1]['status'],'ion_check_failed')
+                self.assertEqual(events[-1]['actual_trials'],0)
+                self.assertTrue(all(e['ion_check_received_at'] for e in events if e['event']=='ion_check'))
+
+    def test_cleanup_failure_and_bad_fifo_remain_real_errors(self):
+        for exp in EXPERIMENTS:
+            with m.scope(PROFILE,exp):
+                run=import_module('labremote.experiments.'+exp+'.acquisition').run
+                controller=continuous.Controller()
+                controller._run=Mock(side_effect=[None,RuntimeError('cleanup unconfirmed')])
+                with upload(exp,[EA_FAIL]),self.assertRaisesRegex(ConnectionError,'cleanup'):
+                    run(controller,configuration(exp),threading.Event(),Mock(),Mock())
+                controller=continuous.Controller()
+                with upload(exp,[EA_FAIL],malformed=True),self.assertRaisesRegex(ValueError,'version'):
+                    run(controller,configuration(exp),threading.Event(),Mock(),Mock())
+                self.assertEqual(controller.cleanups,2)
+
+
+class EntryPointTests(unittest.TestCase):
+    def setUp(self):
+        continuous.EntryPointTests.setUp(self)
+        # A simulated failed cleanup deliberately latches a physical-device fault.
+        # Independent tests must represent different mock devices, not reconnect
+        # the same faulted identity without the production CONNECT operation.
+        from labremote.runtime.parameters import DeviceProxy
+        identity=('serial','OFFLINE_RE_'+self.path.name)
+        self.worker._execution_device=identity
+        self.worker.ps=DeviceProxy(self.worker.raw_device,identity,'fpga')
+    finish=continuous.EntryPointTests.finish
+
+    def check_report(self,report):
+        from labremote.experiments.entanglement.storage import load_result
+        self.assertEqual(report['status'],'completed');self.assertEqual(report['outcome'],'ion_check_failed')
+        self.assertTrue(report['continue_allowed']);self.assertEqual(report['cleanup_status'],'completed')
+        saved,c,data=load_result(Path(report['folder'])/'results.json')
+        self.assertEqual(saved['completed_batches'],1);self.assertEqual(len(data['batches']),1)
+        self.assertEqual(saved['batches'][1]['status'],'ion_check_failed')
+        self.assertEqual(saved['batches'][1]['ion_check']['failed_chamber'],'EA')
+        self.assertIn('ion_guard.py',saved['configuration']['source_sha256'])
+        self.assertTrue(saved['batches'][1]['ion_check_received_at'])
+
+    def test_standalone_saves_prior_data_and_guard_details(self):
+        from labremote.api.devices import device_api
+        for exp in EXPERIMENTS:
+            with m.scope(PROFILE,exp):
+                c=configuration(exp);c['batches']=10
+                with upload(exp,[PASS,EA_FAIL]):
+                    report=getattr(device_api(self.worker),'run_'+exp)(settings=c,directory=self.path).wait(30)
+                self.check_report(report)
+
+    def test_saved_queue_continues_even_with_stop_and_skip_iteration_policies(self):
+        from labremote.runtime.experiment_jobs import source_job
+        from labremote.runtime.workflow_queue import QueueRunner,save,read,make_group
+        for exp in EXPERIMENTS:
+            for policy in ('stop','skip_iteration'):
+                with self.subTest(exp=exp,policy=policy),m.scope(PROFILE,exp):
+                    c=configuration(exp);c['batches']=10
+                    source="def main(devices):\n    return devices.fpga(devices.parameters['fpga']).run_"+exp+"(settings=devices.parameters['settings'],directory=devices.run_directory).wait()\n"
+                    job=source_job(source,'saved_re.py','RE',dict(fpga=self.worker.name,settings=c),PROFILE)
+                    next_job=source_job("def main(devices):\n    return {'status':'completed','reason':'next item ran'}\n",'next.py','Next',{},PROFILE)
+                    path=self.path/(exp+'_'+policy+'.json')
+                    save(path,dict(schema_version=2,repeat=1,jobs=[make_group([job,next_job],on_failure=policy)]))
+                    bindings={self.worker.name:('fpga',SimpleNamespace(worker=self.worker))}
+                    with upload(exp,[PASS,EA_FAIL]):
+                        result=QueueRunner(bindings,read(path),self.path/'queue').run()
+                    self.assertEqual([s['status'] for s in result['steps']],['completed','completed'],result['steps'])
+                    self.assertIn('Ion Check',result['steps'][0]['result']['reason'])
+                    report_paths=list(Path(result['folder']).rglob('results.json'))
+                    saved=json.loads(report_paths[0].read_text(encoding='utf-8'));self.check_report(saved)
+                    from labremote.runtime.queue_monitor_data import ResultStore
+                    store=ResultStore();warnings=[]
+                    records=store.records(result,result['steps'][0],warnings)
+                    self.assertFalse(warnings,warnings);self.assertEqual(len(records),1)
+                    self.assertEqual(len(records[0]['batches']),1);self.assertEqual(records[0]['excluded'],1)
+                    self.assertIn('Ion Check',records[0]['_summary'])
+
+    def test_cleanup_failure_blocks_next_queue_item(self):
+        from labremote.runtime.experiment_jobs import source_job
+        from labremote.runtime.workflow_queue import QueueRunner
+        exp='entanglement_no_mirror'
+        with m.scope(PROFILE,exp):
+            source="def main(devices):\n    return devices.fpga(devices.parameters['fpga']).run_entanglement_no_mirror(settings=devices.parameters['settings'],directory=devices.run_directory).wait()\n"
+            job=source_job(source,'re.py','RE',dict(fpga=self.worker.name,settings=configuration(exp)),PROFILE)
+            job['on_failure']='skip'
+            next_job=source_job("def main(devices):\n    return {'status':'completed'}\n",'next.py','Next',{},PROFILE)
+            bindings={self.worker.name:('fpga',SimpleNamespace(worker=self.worker))}
+            self.controller._run=Mock(side_effect=[None,RuntimeError('cleanup unconfirmed')])
+            with upload(exp,[EA_FAIL]):
+                result=QueueRunner(bindings,dict(schema_version=1,repeat=1,jobs=[job,next_job]),self.path/'queue').run()
+            self.assertEqual([s['status'] for s in result['steps']],['failed','cancelled'])
+            self.assertFalse(result['steps'][0]['result']['continue_allowed'])
+
+    def test_both_standalone_tabs_retain_guard_inputs(self):
+        for exp in EXPERIMENTS:
+            with m.scope(PROFILE,exp):
+                module=import_module('labremote.experiments.'+exp+'.tab')
+                cls=module.EntanglementTab if exp=='entanglement' else module.EntanglementNoMirrorTab
+                panel=cls(self.worker);c=configuration(exp)
+                try:
+                    panel.populate(c);self.assertEqual(panel.value(),c)
+                    panel.ion_check.enabled.setChecked(False)
+                    disabled=panel.value()['ion_check'];self.assertFalse(disabled['enabled'])
+                    self.assertEqual(disabled['ea_us'],1000.)
+                    path=self.path/(exp+'_settings.json')
+                    panel.config_module.save_settings(path,panel.value())
+                    panel.populate(panel.config_module.load(path))
+                    self.assertEqual(panel.value()['ion_check'],disabled)
+                finally:panel.shutdown();panel.close();panel.deleteLater();APP.processEvents()
+
+
+if __name__=='__main__':unittest.main()

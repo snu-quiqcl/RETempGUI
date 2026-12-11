@@ -26,11 +26,12 @@ class EntanglementParameters(QtWidgets.QWidget):
         form=QtWidgets.QFormLayout();grid.addLayout(form,0,0)
         self.fpga=QtWidgets.QLineEdit('fpga_local');form.addRow('FPGA 장비',self.fpga)
         from labremote.experiments.entanglement.parameters import add_fields,readout_note
-        self.basis,self.fields=add_fields(form,self.config_module)
+        self.basis,self.fields,self.ion_check=add_fields(form,self.config_module)
         experiment='entanglement_no_mirror' if self.config_module.__name__.endswith('entanglement_no_mirror.config') else 'entanglement'
         note=QtWidgets.QLabel(readout_note(experiment));note.setWordWrap(True);layout.addWidget(note)
         self.summary=QtWidgets.QLabel();self.summary.setWordWrap(True);layout.addWidget(self.summary)
         self.basis.currentIndexChanged.connect(self.update_summary)
+        self.ion_check.changed.connect(self.update_summary)
         for field in self.fields.values():field.valueChanged.connect(self.update_summary)
         self.populate({'fpga':'fpga_local','settings':self.config_module.defaults()})
 
@@ -41,6 +42,7 @@ class EntanglementParameters(QtWidgets.QWidget):
         name=parameters.get('fpga','fpga_local')
         if not isinstance(name,str) or not name.strip():raise ValueError('FPGA 장비 이름을 입력하세요.')
         self.fpga.setText(name)
+        self.ion_check.populate(settings['ion_check'])
         blockers=[QtCore.QSignalBlocker(field) for field in self.fields.values()]
         blockers.append(QtCore.QSignalBlocker(self.basis))
         for key,field in self.fields.items():field.setValue(settings[key])
@@ -53,6 +55,7 @@ class EntanglementParameters(QtWidgets.QWidget):
         value=deepcopy(base)
         value['fpga']=self.fpga.text().strip()
         settings=dict(schema_version=1,basis=self.basis.currentData(),
+                      ion_check=self.ion_check.value(),
                       **{key:field.value() for key,field in self.fields.items()})
         if self.config_module.__name__.endswith('entanglement_no_mirror.config'):settings['experiment']='entanglement_no_mirror'
         if 'fpga_mapping' in base.get('settings',{}):settings['fpga_mapping']=deepcopy(base['settings']['fpga_mapping'])
