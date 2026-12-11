@@ -7,7 +7,7 @@ class IonCheckFields(QtWidgets.QGroupBox):
     changed = QtCore.pyqtSignal()
 
     def __init__(self):
-        super().__init__('매 batch 시작 전 Ion Check')
+        super().__init__('매 batch 시작·종료 Ion Check')
         form=QtWidgets.QFormLayout(self)
         self.enabled=QtWidgets.QCheckBox('EA → EC 검사 사용')
         form.addRow(self.enabled);self.fields={}
@@ -21,6 +21,7 @@ class IonCheckFields(QtWidgets.QGroupBox):
             box.setKeyboardTracking(False);box.valueChanged.connect(self.changed)
             self.fields[key]=box;form.addRow(label,box)
         note=QtWidgets.QLabel('PMTFA + PMTFC 합산 · 검사 중 MW/AOMM/AUX OFF\n'
+            '동일 조건으로 시작·종료 검사 (exhausted 포함) · 종료 미통과 batch 데이터 폐기\n'
             '미통과: 출력 정리 → 현재 RE의 남은 batch 종료 → 다음 Queue 항목\n'
             '이 검사는 swap을 수행하지 않습니다.')
         note.setWordWrap(True);form.addRow(note)

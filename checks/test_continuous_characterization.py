@@ -20,6 +20,7 @@ def configuration(kind,dual=False):
     # Both entry paths must accept 3.0 ms cooling + 0.5 ms detection.
     c.update(T_cool=50000,T_cool_repeat=6,T_det=50000,N_average=3,timeout_s=60.)
     if kind=='spam':c.update(N_repeat=2)
+    if kind=='ramsey':c.update(T_det_repeat=1,precession_time=4)
     if dual:c['detector_count']=2;c['roles']['PMT2']='signal:PMTFC'
     return c
 
@@ -62,20 +63,20 @@ class ProgramTests(unittest.TestCase):
 
     def test_boundary_and_timeout_are_checked_before_hardware(self):
         for kind in ('rabi','spam'):
-            c=configuration(kind);c.update(T_cool_repeat=7,T_det=0);preflight(kind,c)
+            c=configuration(kind);c.update(T_cool_repeat=7,T_det=0,N_average=501);preflight(kind,c)
             c['T_cool']=49999
             with self.assertRaisesRegex(ValueError,'3.5'):preflight(kind,c)
             with self.assertRaises(ValueError):run(Mock(),kind,c,threading.Event(),Mock(),Mock())
             c=configuration(kind);c['timeout_s']=.001
             with self.assertRaisesRegex(ValueError,'entire run'):preflight(kind,c)
         # Other experiments keep their own capacity/timeout checks.
-        preflight('ramsey',{'T_cool':0})
+        preflight('spin_echo',{'T_cool':0})
 
     def test_detection_is_added_once_per_row_for_one_or_two_pmts(self):
         for kind in ('rabi','spam'):
             for dual in (False,True):
                 with self.subTest(kind=kind,dual=dual):
-                    c=configuration(kind,dual);original=deepcopy(c)
+                    c=configuration(kind,dual);c['N_average']=501;original=deepcopy(c)
                     preflight(kind,c)  # 300000 + 50000 = 350000 clocks, exactly 3.5 ms.
                     self.assertEqual(c,original)
                     c['T_det']-=1
@@ -134,7 +135,9 @@ class Controller:
 
 
 def upload_builder(kind,controller,*,partial=None,running=False):
-    actual=import_module('labremote.experiments.characterization.'+kind+'.sequence').build_sweep_program
+    module=import_module('labremote.experiments.characterization.'+kind+'.sequence')
+    name='build_program' if kind=='ramsey' else 'build_sweep_program'
+    actual=getattr(module,name)
     def build(c,h):
         program=actual(c,h);_,rows=simulate(program)
         class Upload:
@@ -143,7 +146,7 @@ def upload_builder(kind,controller,*,partial=None,running=False):
                 target.rows=rows if partial is None else rows[:partial]
                 target.stopped=not running
         return Upload()
-    return patch('labremote.experiments.characterization.'+kind+'.sequence.build_sweep_program',side_effect=build)
+    return patch.object(module,name,side_effect=build)
 
 
 class AcquisitionTests(unittest.TestCase):
@@ -229,9 +232,9 @@ class EntryPointTests(unittest.TestCase):
         from labremote.api.devices import device_api
         from labremote.experiments.characterization.shared import pulse_model
         from labremote.runtime.workflow_runner import run_workflow
-        for kind in ('rabi','spam'):
+        for kind in ('rabi','spam','ramsey'):
             with self.subTest(kind=kind),m.scope(PROFILE,kind):
-                c=configuration(kind);c.update(T_cool=50000,T_cool_repeat=2)
+                c=configuration(kind);c.update(T_cool=50000,T_cool_repeat=2,N_average=501)
                 (rabi.validate(c) if kind=='rabi' else pulse_model.validate(kind,c))
                 api=device_api(self.worker)
                 with self.assertRaisesRegex(ValueError,'3.5'):
@@ -246,6 +249,7 @@ class EntryPointTests(unittest.TestCase):
         with m.scope(PROFILE,'spam'):
             c=dict(schema_version=1,experiment='spam_2d',spam=configuration('spam'),
                    x=axis('T_cool',500,550),y=axis('T_det',500,600),restore=False)
+            c['spam']['N_average']=501
             runner=self.worker.spam_scan_runner
             with patch.object(type(runner),'launch') as launch:
                 runner.start(c,{},directory=self.path)
@@ -255,6 +259,10 @@ class EntryPointTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,r'cooling \+ detection.*3\.5'):
                     runner.start(c,{},directory=self.path)
                 launch.assert_not_called()
+            c['spam']['N_average']=250  # 1,000 rows per coordinate, regardless of grid size.
+            with patch.object(type(runner),'launch') as launch:
+                runner.start(c,{},directory=self.path)
+                launch.assert_called_once()
             self.assertEqual(self.controller.device.starts,0);self.assertEqual(self.controller.cleanups,0)
 
     def test_waiting_for_fpga_does_not_consume_acquisition_timeout(self):

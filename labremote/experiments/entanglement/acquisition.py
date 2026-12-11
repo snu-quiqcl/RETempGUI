@@ -81,7 +81,7 @@ def run(controller, c, cancelled, on_rows, on_batch, on_cleanup=lambda status: N
     controller._idle(); d = controller.device
     expected = 163 if backend is None else backend.expected_rows
     guard_enabled=ion_guard.enabled(c)
-    prefix=3 if guard_enabled else 0
+    prefix=6 if guard_enabled else 0
     expected+=prefix
     termination=None
     build = build_program if backend is None else backend.build_program
@@ -118,7 +118,7 @@ def run(controller, c, cancelled, on_rows, on_batch, on_cleanup=lambda status: N
                 check(); timed('start_commands',d.auto_mode); timed('start_commands',d.start_sequencer)
                 record['sequencer_started_at']=stamp()
                 rows=[]; start=time.perf_counter(); deadline=start+c['timeout_s']
-                guard_result=None
+                guard_result=end_result=None
                 while True:
                     check()
                     if time.perf_counter()>deadline:raise AcquisitionTimeout('Entanglement batch timeout')
@@ -136,24 +136,37 @@ def run(controller, c, cancelled, on_rows, on_batch, on_cleanup=lambda status: N
                         on_rows(batch,values,good)
                         if not good:raise ValueError('Invalid Entanglement FIFO payload')
                         rows.extend([list(r) for r in values]); available-=size
-                        if guard_enabled and guard_result is None and len(rows)>=prefix:
-                            guard_result=ion_guard.decode(rows[:prefix],c)
+                        if guard_enabled and guard_result is None and len(rows)>=3:
+                            guard_result=ion_guard.decode(rows[:3],c)
                             record.update(ion_check=guard_result,ion_check_received_at=received_at)
-                            if not guard_result['passed']:record['expected_fifo_rows']=prefix
+                            if not guard_result['passed']:record['expected_fifo_rows']=3
                             on_event(dict(event='ion_check',batch=batch,ion_check=guard_result,
                                           ion_check_received_at=received_at))
+                        if guard_result and guard_result['passed'] and end_result is None and len(rows)>=6:
+                            end_result=ion_guard.decode(rows[3:6],c,stage='end')
+                            record.update(ion_check_end=end_result,ion_check_end_received_at=received_at)
+                            if not end_result['passed']:record['expected_fifo_rows']=6
+                            on_event(dict(event='ion_check_end',batch=batch,ion_check_end=end_result,
+                                          ion_check_end_received_at=received_at))
                     if status=='stopped':break
                     time.sleep(.001)
                 check()
                 if guard_enabled:
                     if guard_result is None:raise ValueError('Missing RE Ion Check result')
-                    if not guard_result['passed']:
-                        if len(rows)!=prefix:raise ValueError('RE data after failed Ion Check')
-                        record.update(status='ion_check_failed',actual_trials=0)
-                        termination=dict(outcome='ion_check_failed',terminated_early=True,
-                            failed_batch=batch,failed_chamber=guard_result['failed_chamber'],
+                    if guard_result['passed'] and end_result is None:raise ValueError('Missing RE end Ion Check result')
+                    failed=guard_result if not guard_result['passed'] else end_result
+                    if not failed['passed']:
+                        at_end=guard_result['passed']
+                        if len(rows)!=(6 if at_end else 3):raise ValueError('RE data after failed Ion Check')
+                        outcome='post_ion_check_failed' if at_end else 'ion_check_failed'
+                        record.update(status=outcome,ion_check_stage='end' if at_end else 'start',
+                                      data_discarded=at_end,actual_trials=None if at_end else 0)
+                        termination=dict(outcome=outcome,terminated_early=True,
+                            ion_check_stage=record['ion_check_stage'],discarded_batches=int(at_end),
+                            failed_batch=batch,failed_chamber=failed['failed_chamber'],
                             skipped_batches=c['batches']-batch-1,
-                            reason=f"Ion Check 미통과: batch {batch+1}, {guard_result['failed_chamber']} · 남은 RE batch 종료")
+                            reason=f"조기 종료 · {'종료' if at_end else '시작'} Ion Check 미통과: batch {batch+1}, {failed['failed_chamber']}"
+                                   f" · 폐기 {int(at_end)} batch · 이후 미실행 {c['batches']-batch-1} batch")
                         break
                 data=decode_rows(rows[prefix:],c)
                 on_batch(dict(data,batch=batch,elapsed_s=time.perf_counter()-clock,sequence_elapsed_s=time.perf_counter()-start))

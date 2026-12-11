@@ -8,6 +8,8 @@ def run(controller,kind,c,cancelled,on_rows,on_record):
     if kind=='spam':
         from .streaming import run as stream
         return stream(controller,kind,c,cancelled,on_rows,on_record)
+    from .streaming import preflight
+    preflight(kind,c)
     controller._idle();d=controller.device
     def check():
         if cancelled.is_set():raise OperationCancelled(kind+' cancelled')

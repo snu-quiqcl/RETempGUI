@@ -364,7 +364,8 @@ class WorkflowTab(QtWidgets.QWidget):
     def _result(self, result):
         self.last_result = result
         status=getattr(result,'status','completed')
-        self.status.setText({'completed':'성공','failed':'실패','cancelled':'취소'}[status]+(' · '+result.reason if getattr(result,'reason','') else ''))
+        label='조기 종료' if status=='completed' and getattr(result,'terminated_early',False) else {'completed':'성공','failed':'실패','cancelled':'취소'}[status]
+        self.status.setText(label+(' · '+result.reason if getattr(result,'reason','') else ''))
 
     def _error(self, message, stopped):
         from labremote.runtime.workflow_result import WorkflowResult

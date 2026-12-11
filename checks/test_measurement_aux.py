@@ -88,7 +88,9 @@ def simulate(program, herald=2, guard_counts=None):
                     h.SYNC_stopwatch_result:0,h.PMTA_stopwatch_result:100,h.PMTC_stopwatch_result:100}
             registers[c]=values.get(imm,7)
             if guard_counts is not None and c in (27,28,29,30):
-                registers[c]=guard_counts[(c-27)//2][(c-27)%2]
+                stage='end' if pc>=program.label_dict['transfer_statistics'] else 'start'
+                counts=guard_counts[stage] if isinstance(guard_counts,dict) else guard_counts
+                registers[c]=counts[(c-27)//2][(c-27)%2]
         elif op=='write':fifo.append([registers[a],registers[b],registers[c],imm])
         elif op=='stop':return events,fifo
         elif op not in ('trigger_out','nop'):raise AssertionError(op)

@@ -368,6 +368,8 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
     for value_reg in (run_counter_R, outer_loop_R, detect_flag_R, wo_cooling_number_R):
         s.store_word_to_memory(state_add_R, value_reg)
         s.add(state_add_R, state_add_R, 1)
+    # No histogram/readout row leaves the FPGA until the end check passes.
+    emit(s, hd, ion_check, aux, waiting_time_for_AOM_off, stage='end')
     s.set_output_port(hd.external_slow_port,
                       [(hd.AOMB_out, 1), (hd.AOMM_out, 1)], 'Cooling after readout')
     s.set_output_port(hd.external_control_port,

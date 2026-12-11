@@ -1,21 +1,30 @@
-"""Single-program Rabi/SPAM sweeps on the existing FPGA serial operation."""
+"""Rabi/SPAM streaming and shared Rabi/SPAM/Ramsey FIFO preflight."""
 import time
 from copy import deepcopy
 from labremote.runtime.errors import OperationCancelled, AcquisitionTimeout
 
 ROW_BUDGET_MS = 3.5
+# The 1,024-row FIFO can hold a whole small execution without concurrent reads.
+BUFFERED_ROW_LIMIT = 1000
 
 
 def preflight(kind, c):
-    if kind not in ('rabi','spam'):return
+    if kind not in ('rabi','spam','ramsey'):return
+    points=(c['N_qubit_control'] if kind=='rabi' else
+            c['max_precession_count'] if kind=='ramsey' else 2*c['N_repeat'])
+    rows=points*c['N_average']
     cooling_ms=c['T_cool']*c['T_cool_repeat']*1e-5
     # Both PMTs fit in one 64-bit row. No extra metadata rows are emitted.
-    # Rabi/SPAM emit one row after each detection; include it once per shot.
-    available_ticks=c['T_cool']*c['T_cool_repeat']+c['T_det']
-    if available_ticks < round(ROW_BUDGET_MS*100000):
-        raise ValueError(f'{kind.upper()}: FIFO continuous acquisition requires cooling + detection >= {ROW_BUDGET_MS:g} ms/row; configured {available_ticks*1e-5:g} ms/shot. Increase cooling time, cooling repeats or detection time.')
-    points=c['N_qubit_control'] if kind=='rabi' else 2*c['N_repeat']
-    if c['timeout_s'] <= points*c['N_average']*cooling_ms/1000:
+    # Ramsey holds the counter enabled across detection repeats, then emits one row.
+    detection_ticks=c['T_det']*(c['T_det_repeat'] if kind=='ramsey' else 1)
+    available_ticks=c['T_cool']*c['T_cool_repeat']+detection_ticks
+    if rows>BUFFERED_ROW_LIMIT and available_ticks < round(ROW_BUDGET_MS*100000):
+        raise ValueError(f'{kind.upper()}: {rows:,} FIFO rows per sequencer execution. '
+            f'Above {BUFFERED_ROW_LIMIT:,} rows, cooling + detection must be >= {ROW_BUDGET_MS:g} ms/row; '
+            f'configured {available_ticks*1e-5:g} ms/shot. Increase cooling or detection time, including applicable repeats.')
+    # Small requests bypass only the speed check. Preserve the Rabi/SPAM timeout
+    # check here; Ramsey's full-scan nominal timeout check remains in pulse_model.
+    if kind in ('rabi','spam') and c['timeout_s'] <= rows*cooling_ms/1000:
         raise ValueError(f'{kind.upper()}: Timeout / entire run is shorter than the minimum acquisition duration; update the saved total timeout.')
 
 

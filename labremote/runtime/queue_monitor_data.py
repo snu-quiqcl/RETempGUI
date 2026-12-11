@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from .workflow_queue import expand_steps, workflow_jobs,validate_plan
 from .monitor_config import is_ent, result_kind, matches
+from .workflow_result import display_status
 
 
 def kinds(job):
@@ -307,6 +308,8 @@ class ResultStore:
         states={s['status'] for s in group['steps']}
         active=next((s['name'] for s in group['steps'] if s['status']=='running'),'')
         status='실행 중' if 'running' in states else '실패' if 'failed' in states else '완료' if done==len(cycles) else '대기/중단'
+        early=sum(display_status(s['status'],s.get('result'))=='조기 종료' for s in group['steps'])
+        if early:status+=f' · 조기 종료 {early}건'
         group['_progress']=(done,len(cycles),active,status)
         for slot in group['slots']:
             for record in slot['records']:records_by_step.setdefault(record['step_id'],[]).append(record)
@@ -319,7 +322,7 @@ class ResultStore:
                     f=r['_summary_fidelity'];parts.append((r.get('chamber') or step['name'])+' '+(f'{f:.2%}' if f is not None else '—'))
                 elif is_ent(r['kind']):parts.append(r['_summary'])
             if not parts:parts=[step.get('result',{}).get('reason',step.get('reason',''))]
-            rows.append(tuple(map(str,[step.get('group_iteration',step['job_repeat']),step['name'],step['job_repeat'],step['status'],' · '.join(parts),f"{step['elapsed_s']:.2f}" if 'elapsed_s' in step else ''])))
+            rows.append(tuple(map(str,[step.get('group_iteration',step['job_repeat']),step['name'],step['job_repeat'],display_status(step['status'],step.get('result')),' · '.join(parts),f"{step['elapsed_s']:.2f}" if 'elapsed_s' in step else ''])))
         group['_rows']=rows
 
     def build_groups(self,state,prepared):

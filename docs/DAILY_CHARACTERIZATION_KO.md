@@ -212,4 +212,4 @@ SPAM의 수집 중/종료 그래프는 같은 표시 방식을 사용합니다. 
 
 ## 장비별 큐·연속 실행 변경
 
-Rabi·SPAM의 단독 실행과 Queue는 `cooling × cooling repeats + detection >= 3.5ms`/행 사전 검사와 전체 실행 timeout을 공통으로 사용합니다. 기존 Queue는 다시 만들 필요가 없지만 냉각·검출시간과 timeout 설정은 확인해야 합니다. Raw FIFO 형식과 중단 데이터, UI 갱신·장비 큐 정책은 [상세 안내](DEVICE_FIFO_AND_CONTINUOUS_ACQUISITION_KO.md)를 참고하세요.
+Rabi·SPAM·Ramsey의 단독 실행과 Queue는 시퀀서 1회 실행의 FIFO가 1,000행 이하이면 속도 검사만 생략합니다. 초과하면 Rabi·SPAM은 `cooling × cooling repeats + detection >= 3.5ms`/행, Ramsey는 검출 반복까지 포함한 `cooling × cooling repeats + detection × detection repeats >= 3.5ms`/행을 검사합니다. 기존 timeout 검사와 실행 중 deadline은 행 수와 무관하게 유지합니다. 기존 Queue는 다시 만들 필요가 없지만 냉각·검출시간과 timeout 설정은 확인해야 합니다. Raw FIFO 형식과 중단 데이터, UI 갱신·장비 큐 정책은 [상세 안내](DEVICE_FIFO_AND_CONTINUOUS_ACQUISITION_KO.md)를 참고하세요.

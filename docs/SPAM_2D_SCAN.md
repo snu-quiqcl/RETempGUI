@@ -59,7 +59,7 @@ The default restore option reads both starting device-axis values before any
 write and restores them after success, failure or Stop. Unknown initial values
 fail before writes. DDS readbacks may be last-transmitted settings. Restoration
 failures are recorded. Turning restore off leaves the last requested settings.
-Each axis write/readback and FPGA acquisition uses its device FIFO. Other requests wait only for the active operation, not for the whole scan. All four corner conditions pass the 3.5 ms/row preflight before the first device command: cooling time × cooling repeats + detection time must be at least 3.5 ms. Detection is counted once per shot, including paired-PMT acquisition.
+Each axis write/readback and FPGA acquisition uses its device FIFO. Other requests wait only for the active operation, not for the whole scan. All four corner conditions pass preflight before the first device command. The rate check is skipped when one coordinate's FPGA execution emits at most 1,000 rows (`2 × N_repeat × N_average`). Above that limit, cooling time × cooling repeats + detection time must be at least 3.5 ms per row. Detection is counted once per shot, including paired-PMT acquisition. Grid size and Queue repetitions do not multiply the per-execution FIFO count. Existing timeout checks remain active even for small executions.
 
 Select average error, fidelity, state-specific error or acceptance in the map.
 Gray cells have no completed/valid result; crosses mark failed/cancelled points.

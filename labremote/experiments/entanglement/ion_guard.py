@@ -8,6 +8,7 @@ from copy import deepcopy
 
 FIELDS = ('ea_us', 'ec_us', 'threshold_ea', 'threshold_ec')
 TAGS = (102, 103, 104)
+END_TAGS = (105, 106, 107)
 
 
 def settings(value=None):
@@ -41,18 +42,23 @@ def enabled(c):
 def extra_time_s(c):
     if not enabled(c):return 0.
     g=c['ion_check']
-    return (g['ea_us']+g['ec_us']+2*c['aom_off_us'])/1e6 + c.get('mirror_wait_ms',0)/1000
+    # Both checks; the original timeout allowance already covers collection and
+    # the return to fluorescence (herald readout OR exhausted end check).
+    return 2*(g['ea_us']+g['ec_us']+2*c['aom_off_us'])/1e6 + c.get('mirror_wait_ms',0)/1000
 
 
-def emit(program, hd, guard, aux, aom_off_clocks, *, mirror_wait=None):
-    """Emit after register initialization, before the original collection setup.
+def emit(program, hd, guard, aux, aom_off_clocks, *, mirror_wait=None, stage='start', herald=None):
+    """Emit before RE, or after all RE counters/readout are saved in memory.
 
     Registers 27..30 hold the two pairs of counts; 19/20 their pass flags.
-    25/31 are scratch registers, restored/overwritten before the RE body uses them.
+    24/25/31 are scratch registers; no memory or saturation flag is changed.
     The full 17-bit sum is compared via carry, never truncated to 16 bits.
     """
     guard=settings(guard)
     if not guard['enabled']:return
+    if stage not in ('start','end'):raise ValueError('Invalid Ion Check stage')
+    prefix='ion_check' if stage=='start' else 'ion_check_end'
+    tags=TAGS if stage=='start' else END_TAGS
     from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import reg
     from labremote.devices.fpga.auxiliary import set_level
     from labremote.devices.fpga.mapping import OUTPUTS
@@ -78,20 +84,25 @@ def emit(program, hd, guard, aux, aom_off_clocks, *, mirror_wait=None):
             part=min(clocks,65535);s.wait_n_clocks(part,'Ion Check integration / settling');clocks-=part
 
     def rows():
-        s.write_to_fifo(ea1,ea2,ea_status,TAGS[0])
-        s.write_to_fifo(ec1,ec2,ec_status,TAGS[1])
+        s.write_to_fifo(ea1,ea2,ea_status,tags[0])
+        s.write_to_fifo(ec1,ec2,ec_status,tags[1])
         s.load_immediate(limit,1)  # Guard protocol version.
-        s.write_to_fifo(limit,total,reg[0],TAGS[2])  # reg[0] is still zero attempts.
+        s.load_immediate(reg[24],0)  # Explicit reserved zero, independent of RE counters.
+        s.write_to_fifo(limit,total,reg[24],tags[2])
 
     counters(0);lights()
     s.set_output_port(hd.external_slow_port,[(hd.MW_A_out,0),(hd.MW_C_out,0),
                                           (hd.AOMB_out,0),(hd.AOMM_out,0)],'Ion Check: MW/B/M OFF')
     set_level(s,aux,0)
     if mirror_wait is not None:
+        # Herald readout already switched and settled the fluorescence path.
+        # Exhausted batches still need that transition before the end check.
+        if stage=='end':s.branch_if_equal(prefix+'_mirror_ready',herald,1)
         s.set_output_port(hd.external_slow_port,[(hd.CCD_EC_out,1),(hd.CCD_EA_out,0)],'Ion Check fluorescence path')
-        mirror_wait('ion_check_mirror')
+        mirror_wait(prefix+'_mirror')
+        if stage=='end':setattr(s,prefix+'_mirror_ready',s.nop())
     for chamber,first,second,status,code in (('EA',ea1,ea2,ea_status,1),('EC',ec1,ec2,ec_status,2)):
-        name='ion_check_'+chamber.lower();threshold=guard['threshold_'+chamber.lower()]
+        name=prefix+'_'+chamber.lower();threshold=guard['threshold_'+chamber.lower()]
         lights(chamber);wait(aom_off_clocks)
         s.trigger_out([hd.PMTFA_counter_reset,hd.PMTFC_counter_reset]);s.nop()
         counters(1);wait(round(guard[chamber.lower()+'_us']*100));counters(0)
@@ -110,11 +121,11 @@ def emit(program, hd, guard, aux, aom_off_clocks, *, mirror_wait=None):
             s.branch_if_less_than(name+'_pass',limit,total)
             s.jump(name+'_fail')
         setattr(s,name+'_fail',s.load_immediate(status,2))
-        s.load_immediate(total,code);s.jump('ion_check_failed')
+        s.load_immediate(total,code);s.jump(prefix+'_failed')
         setattr(s,name+'_pass',s.load_immediate(status,1))
-    s.load_immediate(total,0);s.jump('ion_check_passed')
+    s.load_immediate(total,0);s.jump(prefix+'_passed')
 
-    s.ion_check_failed=s.nop()
+    setattr(s,prefix+'_failed',s.nop())
     counters(0)
     ports={}
     for name,level in CLEANUP_LEVELS.items():
@@ -124,17 +135,18 @@ def emit(program, hd, guard, aux, aom_off_clocks, *, mirror_wait=None):
     set_level(s,aux,1)
     rows();s.stop()
 
-    s.ion_check_passed=s.nop()
+    setattr(s,prefix+'_passed',s.nop())
     rows();set_level(s,aux,1)
-    # Original instructions immediately restore cooling/collection, with the
-    # original mirror settling wait, before any entanglement attempt is made.
+    # The caller restores cooling/collection before RE, or cooling before transfer.
 
 
-def decode(rows, c):
+def decode(rows, c, *, stage='start'):
+    if stage not in ('start','end'):raise ValueError('Invalid Ion Check stage')
+    tags=TAGS if stage=='start' else END_TAGS
     if len(rows)!=3 or any(not isinstance(r,(list,tuple)) or len(r)!=4 or
                            any(type(v) is not int or not 0<=v<=65535 for v in r) for r in rows):
         raise ValueError('Incomplete RE Ion Check FIFO')
-    if [r[3] for r in rows]!=list(TAGS) or rows[2][0]!=1 or rows[2][2]!=0:
+    if [r[3] for r in rows]!=list(tags) or rows[2][0]!=1 or rows[2][2]!=0:
         raise ValueError('Invalid RE Ion Check FIFO tags/version')
     code=rows[2][1]
     flags=[r[2] for r in rows[:2]]

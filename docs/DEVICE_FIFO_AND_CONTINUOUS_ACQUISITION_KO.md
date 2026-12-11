@@ -34,15 +34,32 @@ FPGA 내부 루프로 실행한다. 측정 프로그램 업로드·시작은 한
 냉각·초기화·MW·형광 검출 순서, MW/검출 펄스 폭, AUX 동작은 유지한다.
 Ramsey 시퀀서, UART baud rate, FPGA 펌웨어는 변경하지 않는다.
 
-실행 전 검사(단독 실행·Queue 공통):
+실행 전 검사(단독 실행·Queue 공통, Rabi·SPAM·Ramsey):
+
+시퀀서 1회 실행의 FIFO 행 수가 **1,000행 이하이면 속도 검사만 생략**한다.
+1,000행을 초과하면 아래의 냉각+검출 시간 검사를 적용한다. 출력 FIFO 1,024행에 대한 여유를 둔 기준이다.
+
+| 실험 | 시퀀서 1회 실행의 FIFO 행 수 |
+| --- | --- |
+| Rabi | `N_qubit_control × N_average` |
+| SPAM | `2 × N_repeat × N_average` |
+| Ramsey | `max_precession_count × N_average` |
 
     Rabi·SPAM: (T_cool × T_cool_repeat + T_det) × 10 ns >= 3.5 ms × 1행/shot
+    Ramsey: (T_cool × T_cool_repeat + T_det × T_det_repeat) × 10 ns >= 3.5 ms × 1행/shot
 
 위 식의 시간 설정은 FPGA clock 단위다. UI의 µs 값으로는 두 실험 모두 `Cooling × Cooling repeats + Detection >= 3500 µs`이다.
 1개 PMT와 2개 PMT 모두 shot당 FIFO 1행이다. Rabi·SPAM 모두 냉각시간과 검출시간을 합산하며, 검출시간은 shot당 한 번만 더한다.
-예를 들어 냉각 500 µs × 6회 + 검출 500 µs이면 정확히 3.5ms로 통과한다. 초기화·MW 시간은 합산하지 않는다.
-미달하면 장비에 명령을 보내기 전에 오류를 반환한다. SPAM 2D는 축 범위의 네 모서리 조건을 먼저 검사한다.
-전체 timeout도 최소 냉각 소요시간보다 길어야 한다. 3.5ms는 현재 통신 조건의 사전 추정 기준이며
+Ramsey의 검출 반복은 시간을 늘리지만 FIFO 행 수를 늘리지 않는다. 초기화·MW·자유진화 시간은 합산하지 않는다.
+예를 들어 냉각 500 µs × 6회 + 검출 500 µs이면 정확히 3.5ms로 통과한다.
+1,000행 초과이며 시간 기준에 미달하면 장비에 명령을 보내기 전에 오류를 반환한다.
+SPAM 2D는 축 범위의 네 모서리 조건을 먼저 검사하며, 행 수는 각 좌표의 시퀀서 실행별로 계산한다.
+Queue 반복도 별도 실행마다 판단한다. SPAM의 내부 N_repeat는 한 시퀀서 실행 안에 있으므로 합산한다.
+Ramsey에는 기존에 없던 속도 검사가 추가되므로 1,000행 초과의 짧은 조건은 실행이 차단될 수 있다.
+행 수와 무관하게 기존 nominal timeout 검사와 실행 중 수집 deadline을 유지한다.
+Rabi·SPAM의 전체 timeout은 최소 냉각 소요시간보다도 길어야 한다.
+1,000행 이하라도 FIFO 수신 시간은 필요하며 timeout을 자동으로 늘리지 않는다.
+3.5ms는 현재 통신 조건의 사전 추정 기준이며
 PC 장시간 정지나 통신 장애까지 FIFO 무손실을 보장하는 실측 결과는 아니다.
 다른 실험의 유한 histogram/buffer 결과에 이 속도 검사를 일괄 적용하지 않는다.
 
@@ -50,7 +67,7 @@ timeout_s는 Rabi·SPAM 모두 전체 acquisition 제한이다. 실제 장비 �
 저장된 Queue와 설정은 계속 열고 편집할 수 있다. 기존 냉각시간·timeout은 자동으로 늘리지 않으므로
 실행 전 오류가 나면 해당 항목의 냉각시간·반복 수·검출시간과 전체 timeout을 직접 조정한다.
 기본 프로필 파일과 사용자 로컬 설정은 이 변경에서 덮어쓰지 않는다.
-공통 run_rabi/run_spam API를 호출하는 기존 Queue 소스는 다시 만들거나 Python 소스를 다시 불러올 필요가 없다.
+공통 run_rabi/run_spam/run_ramsey API를 호출하는 기존 Queue 소스는 다시 만들거나 Python 소스를 다시 불러올 필요가 없다.
 직접 옛 시퀀서 구현을 포함하는 사용자 Python 소스는 별도 검토 대상이다. 실행 중인 GUI는 종료 후 재시작한다.
 
 ## 데이터와 표시

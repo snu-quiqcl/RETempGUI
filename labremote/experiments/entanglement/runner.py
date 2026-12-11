@@ -73,16 +73,19 @@ class EntanglementRunner(WorkflowTask):
             metadata['arrival_histogram_scope']=metadata['arrival_histogram_scope'].replace('protocol 2','protocol 3')
         metadata['ion_check']=dict(settings=c['ion_check'],counter_roles=['PMTFA','PMTFC'],
             rule='PMT1 + PMT2 > threshold',fifo_tags=[102,103,104],protocol_version=1,
-            timestamp_note='ion_check_received_at is PC receipt time, not the FPGA detection time')
+            end_fifo_tags=[105,106,107],stages=['start','end'],end_check_includes_exhausted=True,
+            timestamp_note='ion_check_received_at / ion_check_end_received_at are PC receipt times, not FPGA detection times')
         acc=Accumulator(c); error=None; cleanup_status='unknown'; batch_records=[]; fits={}; termination=None
         report=dict(schema_version=2,experiment=self.experiment,run_id=self.handle.request_id,folder=str(folder),
             started_at=started_at,finished_at=None,elapsed_s=0.,status='running',error='',
             completed_batches=0,expected_batches=c['batches'],batch_in_progress=None,aborted_batches=0,
+            discarded_batches=0,skipped_batches=0,terminated_early=False,
             cleanup_status='unknown',continue_allowed=False)
         def checkpoint():
             data=acc.data()
             report.update(completed_batches=len(acc.batches),elapsed_s=time.perf_counter()-run_clock,
-                metrics=data['metrics'],cleanup_status=cleanup_status,aborted_batches=sum(b['status']=='aborted' for b in batch_records))
+                metrics=data['metrics'],cleanup_status=cleanup_status,aborted_batches=sum(b['status']=='aborted' for b in batch_records),
+                discarded_batches=sum(bool(b.get('data_discarded')) for b in batch_records))
             final=measurement(data,c)
             final.update(completed_batches=len(acc.batches))
             if fits:final['decay_fit']=fits
