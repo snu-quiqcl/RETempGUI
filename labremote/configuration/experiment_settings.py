@@ -8,6 +8,7 @@ def infer(c,hint=None):
     if not isinstance(c,dict):return None
     if 'decay' in c and isinstance(c['decay'],dict) and 'scan' in c:return 'decay_scan'
     if 'spam' in c and isinstance(c['spam'],dict):return 'spam_2d'
+    if 'rabi' in c and isinstance(c['rabi'],dict):return 'rabi_scan'
     if 'phase_outputs' in c:return 'phase_shifter'
     if 'mapping' in c and 'exposure_us' in c:return 'ion_check'
     if 'basis' in c and 'groups_per_loop' in c:return 'entanglement_no_mirror' if c.get('experiment')=='entanglement_no_mirror' else 'entanglement'
@@ -29,6 +30,8 @@ def pack(c,hint=None):
         result=deepcopy(c);result['decay']=pack(c['decay'],'decay');return result
     if exp=='spam_2d':
         result=deepcopy(c);result['spam']=pack(c['spam'],'spam');return result
+    if exp=='rabi_scan':
+        result=deepcopy(c);result['rabi']=pack(c['rabi'],'rabi');return result
     if not exp:return deepcopy(c)
     if c.get('fpga_mapping',{}).get('schema_version')==1:return deepcopy(c)
     c=routing.normalize(c,exp)
@@ -47,6 +50,8 @@ def unpack(c):
         c=deepcopy(c);c['decay']=unpack(c['decay']);return c
     if 'spam' in c and isinstance(c['spam'],dict):
         c=deepcopy(c);c['spam']=unpack(c['spam']);return c
+    if 'rabi' in c and isinstance(c['rabi'],dict):
+        c=deepcopy(c);c['rabi']=unpack(c['rabi']);return c
     block=c.get('fpga_mapping')
     if not isinstance(block,dict) or block.get('schema_version')!=1:return deepcopy(c)
     if set(block)-{'ui_state_imported'}!={'schema_version','experiment','signals'} or not isinstance(block['signals'],dict):
@@ -73,6 +78,7 @@ def mapping_block(value):
     if isinstance(value.get('decay'),dict):return mapping_block(value['decay'])
     if value.get('document_type')=='entanglement_settings':return mapping_block(value.get('settings'))
     if isinstance(value.get('spam'),dict):return mapping_block(value['spam'])
+    if isinstance(value.get('rabi'),dict):return mapping_block(value['rabi'])
     block=value.get('fpga_mapping')
     return block if isinstance(block,dict) and block.get('schema_version')==1 else None
 

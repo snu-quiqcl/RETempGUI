@@ -2,7 +2,7 @@
 import ast
 
 RE_KINDS = ('ent_with_mirror', 'ent_without_mirror')
-LABELS = {'none':'없음','ion':'Ion Check','spam':'SPAM',
+LABELS = {'none':'없음','ion':'Ion Check','spam':'SPAM','rabi_scan':'Rabi Scan',
           'ent_with_mirror':'RE with flip mirror','ent_without_mirror':'RE without flip mirror',
           'ent':'RE (기존 자동 구분)'}
 KINDS = tuple(LABELS)
@@ -22,7 +22,7 @@ def detected(job):
         for node in ast.walk(ast.parse(job.get('source',''))):
             if isinstance(node,ast.Call):
                 name=getattr(node.func,'attr',getattr(node.func,'id',''))
-                kind={'run_ion_check':'ion','run_spam':'spam','run_entanglement':'ent_with_mirror',
+                kind={'run_rabi_scan':'rabi_scan','run_ion_check':'ion','run_spam':'spam','run_entanglement':'ent_with_mirror',
                       'run_entanglement_no_mirror':'ent_without_mirror'}.get(name)
                 if kind:found.add(kind)
         from .re_workflows import experiment
@@ -30,6 +30,7 @@ def detected(job):
         if exp:found.add(result_kind(exp))
     except (ValueError,SyntaxError):pass
     if job.get('parameters',{}).get('kind')=='IonCheckTab':found.add('ion')
+    if job.get('parameters',{}).get('kind')=='RabiScanTab':found.add('rabi_scan')
     if job.get('filename','').replace('\\','/').endswith('/ion_check_workflow.py'):found.add('ion')
     return found
 

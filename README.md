@@ -237,6 +237,7 @@ CCD 밝기 조절과 flipper 위치 별명·이미지는 [표시 설정 안내](
 - [Monitor: 장비별 읽기 전용 모아보기 및 표시 설정](docs/MONITOR_KO.md)
 
 - [Daily characterization: EA/EC Fluorescence·Initialization·Rabi·Ramsey·SPAM operation과 실험별 FPGA 역할 매핑](docs/DAILY_CHARACTERIZATION_KO.md)
+- [AUX OFF 구간 선택·MW 장비/채널별 Rabi Scan: 단독·Queue 설정과 결과](docs/RABI_SCAN_AUX_KO.md)
 - [실험 조건 라이브러리·주파수별 Rabi workflow·원시 데이터 저장과 외부 분석](docs/EXPERIMENT_ARCHIVE_KO.md)
 
 - [Decay: EA/EC · 171/174 · 단일/Interferometer, 핀 매핑과 저장](docs/DECAY_KO.md)
@@ -244,6 +245,8 @@ CCD 밝기 조절과 flipper 위치 별명·이미지는 [표시 설정 안내](
 ## Workflow Queue
 
 메인 창의 Queue에서 workflow 순서·반복·실패 정책을 설정하고, Queue Monitor에서 실시간/저장된 결과를 확인합니다. EA/EC 개별 실험 탭은 유지됩니다. [사용법 및 결과 저장 구조](docs/WORKFLOW_QUEUE_KO.md)를 참고하세요.
+
+숨겨진 실험 탭의 결과 보관과 관련 화면에만 알림을 전달하는 구조는 [실험 화면 갱신 안내](docs/UI_RESULT_UPDATES_KO.md)를 참고하세요.
 
 
 ## EA / EC chip-trap DAC

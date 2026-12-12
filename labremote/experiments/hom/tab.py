@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 from labremote.configuration.paths import PROJECT_ROOT
 from labremote.ui.responsive import FlowLayout
@@ -59,8 +60,8 @@ class HOMTab(QtWidgets.QWidget):
         try:c=config.load()
         except Exception as exc:c=config.defaults(); self.status.setText(str(exc))
         self.populate(c); self.render(Accumulator(c).data(),c)
-        worker.task_progress.connect(self.progress)
-        self.timer=ChangeRefresh(self); self.timer.timeout.connect(self.controls); self.timer.start(300); self.controls()
+        self.result_updates=subscribe_results(self,worker,self.progress,'HOM')
+        self.timer=ChangeRefresh(self,tasks=('HOM',)); self.timer.timeout.connect(self.controls); self.timer.start(300); self.controls()
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,scroll)
 

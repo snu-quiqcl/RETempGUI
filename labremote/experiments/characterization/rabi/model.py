@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 from labremote.experiments.detector_comparison import comparison_roles, comparison_counts, LABELS, COLORS, histogram_steps
 from scipy.optimize import curve_fit
+from labremote.devices.fpga.auxiliary import normalize as normalize_aux
 from labremote.experiments.characterization.shared import config
 from labremote.devices.fpga.controller import hd, OUTPUTS
 
@@ -14,6 +15,12 @@ FAST_OUTPUTS=config.RouteChoices(FAST_OUTPUTS, 'fast')
 SLOW_OUTPUTS=config.RouteChoices(tuple(name for name,kind in config.ROLE_KINDS.items() if kind=='slow output'), 'slow')
 ROLE_CHOICES={role:config.PMTS if role=='PMT' else SLOW_OUTPUTS if role=='MW' else FAST_OUTPUTS for role in ('PMT','AOM','MW','EOM_7G_1','EOM_7G_2','EOM_2G')}
 TIMES=('T_cool','WAIT_AOM','T_init','T_det','T_mw_step')
+FIELDS=[
+            ('T_cool','Cooling time (us)',0,655.35,2,1),('T_cool_repeat','Cooling repeats',1,65535,0,1),
+            ('WAIT_AOM','AOM wait (us)',0,655.35,2,.1),('T_init','Initialization (us)',0,655.35,2,1),('T_det','Detection (us)',0,655.35,2,1),
+            ('T_mw_step','Pulse time step (us)',.07,655.35,2,1),('N_qubit_control','Pulse points (from 0)',3,65535,0,1),
+            ('N_average','Shots / point',1,1024,0,1),('N_threshold','Shared bright threshold (>=)',0,65535,0,1),
+            ('timeout_s','Timeout / entire run (s)',.1,3600,1,1)]
 
 def defaults(chamber):
     from labremote.configuration.default_profiles import read_default
@@ -21,7 +28,7 @@ def defaults(chamber):
     value['schema_version']=3
     value.setdefault('detector_count',1)
     value['roles'].setdefault('PMT2',None)
-    return value
+    return normalize_aux(value)
 
 def validate_frequency(value):
     if value is not None and (isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or value<=0):
@@ -30,7 +37,7 @@ def validate_frequency(value):
 
 def validate(value):
     if not isinstance(value,dict) or value.get('chamber') not in ('EA','EC'):raise ValueError('Rabi chamber must be EA or EC')
-    value=deepcopy(value)
+    value=normalize_aux(deepcopy(value))
     if value.get('schema_version')==1:
         legacy={'microwave','frequency_start_hz','frequency_stop_hz','frequency_step_hz','settle_s'}
         if set(value)-{'detector_count'}!=(set(defaults(value['chamber']))-{'detector_count'})|legacy:raise ValueError('Invalid legacy Rabi settings')

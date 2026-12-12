@@ -135,7 +135,7 @@ class DispatchTests(unittest.TestCase):
     def test_ui_refresh_is_event_driven_and_coalesced(self):
         w=self.worker('ui');panel=QtWidgets.QWidget();panel.worker=w
         refresh=ChangeRefresh(panel);paint=Mock();refresh.timeout.connect(paint)
-        refresh.start();APP.processEvents();paint.reset_mock()
+        panel.show();refresh.start();APP.processEvents();paint.reset_mock()
         until=time.monotonic()+.08
         while time.monotonic()<until:APP.processEvents()
         paint.assert_not_called()
@@ -159,7 +159,7 @@ class DispatchTests(unittest.TestCase):
 
     def test_result_loader_delivers_on_completion_without_a_polling_timer(self):
         from labremote.ui.result_loader import ResultLoader
-        panel=QtWidgets.QWidget();loader=ResultLoader(panel);ready=Mock();failed=Mock()
+        panel=QtWidgets.QWidget();panel.show();loader=ResultLoader(panel);ready=Mock();failed=Mock()
         gate=self.gate()
         loader.start(lambda:(gate.wait(2),'old')[1],ready,failed)
         loader.start(lambda:'new',ready,failed)

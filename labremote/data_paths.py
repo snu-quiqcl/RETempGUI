@@ -77,7 +77,7 @@ def characterization_directory(directory, chamber, experiment):
         return _dated_experiment_directory(directory, 'characterization', 'spam')
     if chamber not in ('EA', 'EC'):
         raise ValueError('Invalid chamber')
-    if experiment not in ('fluorescence', 'rabi', 'spin_echo', 'ramsey', 'spam', 'initialization', 'spam_2d'):
+    if experiment not in ('fluorescence', 'rabi', 'rabi_scan', 'spin_echo', 'ramsey', 'spam', 'initialization', 'spam_2d'):
         raise ValueError('Invalid characterization experiment')
     return _dated_experiment_directory(directory, 'characterization', chamber, experiment)
 

@@ -220,6 +220,9 @@ class WorkflowJobDialog(QtWidgets.QDialog):
             from labremote.experiments.phase_shifter.hold_parameters import PhaseHoldParameters
             self.editor=PhaseHoldParameters();self.tabs.addTab(self.editor,'실험 조건')
             if not self.base:self.base=self.editor.defaults()
+        elif self.base.get('kind')=='RabiScanTab':
+            from labremote.experiments.characterization.rabi_scan.parameters import RabiScanParameters
+            self.editor=RabiScanParameters(bindings_provider);self.tabs.addTab(self.editor,'실험 조건')
         elif self.base.get('kind') and isinstance(self.base.get('settings'),dict) and kind not in ('ion','entanglement','entanglement_no_mirror'):
             from .queue_experiment_parameters import ExperimentParameters
             self.editor=ExperimentParameters(self.base);self.tabs.addTab(self.editor,'실험 조건')

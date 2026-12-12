@@ -236,6 +236,9 @@ class ResultStore:
                 elif kind=='spam':
                     c=self.read(base/'configuration.json')['settings'];a=self.read(base/'analysis.json')
                     output.append(dict(kind='spam',settings=c,analysis=a,chamber=d.get('chamber'),status=d['status'],path=str(path)))
+                elif kind=='rabi_scan':
+                    c=self.read(base/'configuration.json')['settings']
+                    output.append(dict(kind=kind,settings=c,points=self.read(base/'points.json'),chamber=d['chamber'],status=d['status'],path=str(path)))
                 elif 'samples' in d and 'dac' in d:
                     output.append(dict(kind='ion',settings=d['settings'],samples=d['samples'],status=d['status'],path=str(path)))
                 if len(output)>previous:seen.add(identity)

@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 from labremote.devices.fpga.mapping import settings_path
 from labremote.devices.fpga.mapping import bound_methods
@@ -69,8 +70,8 @@ class IonCheckTab(QtWidgets.QWidget):
         split.setSizes([310,850])
         try:self.populate(config.load())
         except Exception as exc:self.populate(config.defaults());self.status.setText('설정 파일 확인: '+str(exc))
-        worker.task_progress.connect(self.progress)
-        self.timer=ChangeRefresh(self);self.timer.timeout.connect(self.controls);self.timer.start(200)
+        self.result_updates=subscribe_results(self,worker,self.progress,'ION_CHECK')
+        self.timer=ChangeRefresh(self,tasks=('ION_CHECK',), connections=('dac',));self.timer.timeout.connect(self.controls);self.timer.start(200)
         self.draw();self.controls()
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,left_scroll)
@@ -132,25 +133,34 @@ class IonCheckTab(QtWidgets.QWidget):
     def progress(self,label,state):
         if label!='ION_CHECK':return
         if state.get('run_id')!=self.worker.ion_check_runner.state.get('run_id'):return
+        redraw=False
         if self.run_id!=state['run_id']:
             self.run_id=state['run_id'];self.samples=[];self.history.setRowCount(0);self.latest_result=None
             self.run_settings=state.get('settings');self.measurement.setText('통신·측정: 실행 중');self.decision.setText('이온 판정: —')
             self.dac.setText('DAC swap: 준비 중' if (self.run_settings or {}).get('swap',{}).get('enabled') else 'DAC swap: 해제')
             for key in 'abc':self.count_labels[key].setText('— count');self.state_labels[key].setText('측정 대기')
-            self.draw()
+            redraw=True
         if state.get('settings'):self.run_settings=state['settings']
-        sample=state.get('sample')
-        if sample and (not self.samples or sample['attempt']>self.samples[-1]['attempt']):
-            self.samples.append(sample);self.measurement.setText('통신·측정: 측정값 수신 완료')
+        incoming=state.get('_display_samples')
+        if incoming is None:
+            result=state.get('result')
+            incoming=result.get('samples') if result else None
+        if incoming is None:
+            sample=state.get('sample')
+            incoming=[*self.samples,sample] if sample and (not self.samples or sample['attempt']>self.samples[-1]['attempt']) else self.samples
+        if incoming and list(incoming)!=self.samples:
+            self.samples=list(incoming);sample=self.samples[-1]
+            self.measurement.setText('통신·측정: 측정값 수신 완료')
             self.decision.setText('이온 판정: '+config.LABELS[sample['decision']])
             for key in 'abc':
                 self.count_labels[key].setText(str(sample['counts'][key])+' count')
                 bright=sample['bright'][key];threshold=self.run_settings['threshold_'+key]
                 self.state_labels[key].setText(('미판정' if bright is None else '밝음' if bright else '어두움')+f' · threshold {threshold if threshold is not None else "미설정"}')
-            row=self.history.rowCount();self.history.insertRow(row)
-            values=[sample['attempt'],sample['measured_at'].split('T')[-1],*[sample['counts'][k] for k in 'abc'],config.LABELS[sample['decision']],' → '.join(sample.get('dac',[])) or '미실행']
-            for col,value in enumerate(values):self.history.setItem(row,col,QtWidgets.QTableWidgetItem(str(value)))
-            self.history.scrollToBottom();self.draw()
+            self.history.setRowCount(len(self.samples))
+            for row,sample in enumerate(self.samples):
+                values=[sample['attempt'],sample['measured_at'].split('T')[-1],*[sample['counts'][k] for k in 'abc'],config.LABELS[sample['decision']],' → '.join(sample.get('dac',[])) or '미실행']
+                for col,value in enumerate(values):self.history.setItem(row,col,QtWidgets.QTableWidgetItem(str(value)))
+            self.history.scrollToBottom();redraw=True
         result=state.get('result')
         event=state.get('dac_event')
         if event:self.dac.setText(f"DAC: {str(event['round'])+'회 · ' if event['round'] is not None else ''}{event['chamber']} · {event['status']}")
@@ -164,6 +174,7 @@ class IonCheckTab(QtWidgets.QWidget):
                 'swap 완료 · 최종 전압 유지' if dac['events'] else 'swap 미실행'))
         elif state.get('error'):
             self.measurement.setText('통신·측정: 오류');self.status.setText(state['error'])
+        if redraw:self.draw()
 
     def draw(self):
         self.axis.clear()

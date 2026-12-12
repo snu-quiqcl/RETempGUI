@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 """CW g2 collection and central-window effective HOM overlap analysis."""
 from copy import deepcopy
@@ -151,8 +152,8 @@ class G2Tab(W.QWidget):
             self.status.setText(str(exc))
         self.populate(c)
         self.render(Accumulator(c).data(), c)
-        worker.task_progress.connect(self.progress)
-        self.timer = ChangeRefresh(self)
+        self.result_updates=subscribe_results(self,worker,self.progress,'G2')
+        self.timer = ChangeRefresh(self,tasks=('G2',))
         self.timer.timeout.connect(self.controls)
         self.timer.start(300)
         self.controls()

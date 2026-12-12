@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 from labremote.ui.responsive import FlowLayout
 from labremote.ui.pin_selector import PinSelector
@@ -25,12 +26,7 @@ class RabiTab(QtWidgets.QWidget):
         from labremote.ui.experiment_mapping import MappingEditor
         self.mapping=MappingEditor(worker,'rabi',dict(roles={}),parent=settings);left.addWidget(self.mapping)
         form=QtWidgets.QFormLayout();left.addLayout(form)
-        for key,title,lo,hi,dec,step in [
-            ('T_cool','Cooling time (us)',0,655.35,2,1),('T_cool_repeat','Cooling repeats',1,65535,0,1),
-            ('WAIT_AOM','AOM wait (us)',0,655.35,2,.1),('T_init','Initialization (us)',0,655.35,2,1),('T_det','Detection (us)',0,655.35,2,1),
-            ('T_mw_step','Pulse time step (us)',.07,655.35,2,1),('N_qubit_control','Pulse points (from 0)',3,65535,0,1),
-            ('N_average','Shots / point',1,1024,0,1),('N_threshold','Shared bright threshold (>=)',0,65535,0,1),
-            ('timeout_s','Timeout / entire run (s)',.1,3600,1,1)]:
+        for key,title,lo,hi,dec,step in rabi.FIELDS:
             field=QtWidgets.QDoubleSpinBox() if dec else QtWidgets.QSpinBox()
             if dec:field.setDecimals(dec)
             field.setRange(lo,hi);field.setSingleStep(step);self.fields[key]=field;form.addRow(title,field)
@@ -55,8 +51,8 @@ class RabiTab(QtWidgets.QWidget):
         self.config_valid=False
         try:self.populate(rabi.load(chamber));self.config_valid=True
         except Exception as exc:self.status.setText(str(exc))
-        self.timer=ChangeRefresh(self);self.timer.setInterval(500);self.timer.timeout.connect(self.controls);self.timer.start()
-        worker.task_progress.connect(self.progress);self.controls()
+        self.timer=ChangeRefresh(self,tasks=('RABI',));self.timer.setInterval(500);self.timer.timeout.connect(self.controls);self.timer.start()
+        self.result_updates=subscribe_results(self,worker,self.progress,'RABI', chamber=chamber);self.controls()
 
     @property
     def roles(self):

@@ -49,6 +49,8 @@ def execute(devices):
         return main(devices)
     if kind=='SpamScanTab':
         return api.run_spam_scan(settings=c,workers=devices._workers,directory=directory).wait()
+    if kind=='RabiScanTab':
+        return api.run_rabi_scan(settings=c,workers=devices._workers,directory=directory).wait()
     if kind=='MotorScanTab':
         c=dict(c,directory=directory)
         return api.start_scan(devices.motor(p['x']),devices.motor(p['y']),c,z_motor=devices.motor(p['z']) if p.get('z') else None).wait()

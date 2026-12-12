@@ -6,6 +6,7 @@ import numpy as np
 from labremote.experiments.detector_comparison import comparison_roles, comparison_counts, paired_sum
 from labremote.experiments.characterization.shared import config; from labremote.experiments.characterization.rabi import model as rabi
 from labremote.experiments.characterization.ramsey.analysis import fit_ramsey, population_and_error
+from labremote.devices.fpga.auxiliary import normalize as normalize_aux
 
 KINDS=('ramsey','spam','initialization','spin_echo')
 def title(kind):return {'spin_echo':'Spin Echo','ramsey':'Ramsey','spam':'SPAM','initialization':'Initialization'}[kind]
@@ -21,7 +22,7 @@ def defaults(kind,chamber):
             # Reuse configured timing defaults, without choosing any ion's pins.
             value.pop('chamber')
             value['roles']=dict.fromkeys(value['roles'])
-    return value
+    return normalize_aux(value) if kind in ('ramsey','spam') else value
 
 def times(kind):
     if kind=='spin_echo':return times('ramsey')
@@ -46,7 +47,7 @@ def validate(kind,value):
     if not isinstance(value,dict):raise ValueError('Invalid experiment settings')
     generic=kind=='spam' and 'chamber' not in value
     if not generic and value.get('chamber') not in ('EA','EC'):raise ValueError('Invalid chamber')
-    value=deepcopy(value)
+    value=normalize_aux(deepcopy(value)) if kind in ('ramsey','spam') else deepcopy(value)
     if kind=='spam':
         if value.get('schema_version')==1:
             value.setdefault('detector_count',1);value['schema_version']=2

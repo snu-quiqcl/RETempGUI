@@ -27,7 +27,7 @@ def check_queue(folder,plan,steps,output_directories):
         # Reserve EA/EC, alias, compact run folder, source filenames and JSON
         # temporary suffixes. Custom workflows can create arbitrary deeper paths.
         reserve=max(72,alias_units+64)
-        if job.get('parameters',{}).get('kind')=='SpamScanTab' or 'run_spam_scan' in job.get('source',''):
+        if job.get('parameters',{}).get('kind') in ('SpamScanTab','RabiScanTab') or any(name in job.get('source','') for name in ('run_spam_scan','run_rabi_scan')):
             reserve+=32+alias_units  # Outer run / grid point / nested SPAM run.
         check_path(folder/output_directories[step['step_id']],reserve=reserve,
                    label=f"{step.get('group_name','Ungrouped')} / {step['name']}")

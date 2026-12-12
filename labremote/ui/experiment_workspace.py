@@ -42,6 +42,9 @@ class ExperimentSlot(W.QWidget):
         return {key:value for key,value in self.host._bindings().items()
                 if value[0]!='fpga' or value[1].worker.name==name}
 
+    def showEvent(self,event):
+        super().showEvent(event);self.refresh()
+
     def refresh(self):
         workers={n:p.worker for n,p in self.host.family_tabs['fpga'].items()}
         items=[('FPGA 선택…',None)]
@@ -187,6 +190,7 @@ class ExperimentWorkspace(ScrollTabs):
         from labremote.experiments.motor_scan.tab import MotorScanTab, SCAN_TABS
         from labremote.experiments.characterization.fluorescence.tab import FluorescenceTab
         from labremote.experiments.characterization.rabi.tab import RabiTab
+        from labremote.experiments.characterization.rabi_scan.tab import RabiScanTab
         from labremote.experiments.characterization.shared.pulse_tab import PulseExperimentTab
         from labremote.experiments.characterization.spam_scan.tab import SpamScanTab
         from labremote.experiments.decay.tab import DecayExperimentTab
@@ -210,6 +214,7 @@ class ExperimentWorkspace(ScrollTabs):
             pages=ScrollTabs();pages.settings_group='characterization/'+chamber;daily.addTab(pages,chamber)
             self.add_slot(pages,'Fluorescence',lambda w,b,c=chamber:FluorescenceTab(w,c,host))
             self.add_slot(pages,'Rabi',lambda w,b,c=chamber:RabiTab(w,c,b,host))
+            self.add_slot(pages,'Rabi Scan',lambda w,b,c=chamber:RabiScanTab(w,c,b,host))
             for kind in ('initialization','ramsey','spin_echo','spam'):
                 self.add_slot(pages,'Spin Echo' if kind=='spin_echo' else kind.title(),lambda w,b,c=chamber,k=kind:PulseExperimentTab(w,k,c,b,host))
             self.add_slot(pages,'SPAM 2D Scan',lambda w,b,c=chamber:SpamScanTab(w,c,b,host))
@@ -233,14 +238,15 @@ class ExperimentWorkspace(ScrollTabs):
         else:
             from .workflow_tab import WorkflowTab
             self.add_slot(self,'Workflow',lambda w,b:WorkflowTab(b,host))
-        self.timer=ChangeRefresh(self);self.timer.setInterval(300);self.timer.timeout.connect(self.refresh);self.timer.start()
+        self.timer=ChangeRefresh(self,kinds=('connected','disconnected','task_changed','waveform_changed'),families=('fpga',));self.timer.setInterval(300);self.timer.timeout.connect(self.refresh);self.timer.start()
 
     def add_slot(self,tabs,title,factory):
         slot=ExperimentSlot(self.host,title,factory,self)
         slot.settings_id=getattr(tabs,'settings_group','')+'/'+title
         self.slots.append(slot);tabs.addTab(slot,title)
     def refresh(self):
-        for slot in self.slots:slot.refresh()
+        for slot in self.slots:
+            if slot.isVisible():slot.refresh()
     def still_running(self):
         return any(getattr(v,'still_running',lambda:False)() for s in self.slots for v in s.views.values())
     def confirm_close(self):

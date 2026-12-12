@@ -41,7 +41,7 @@ class WorkflowPanel(QtWidgets.QGroupBox):
         self.mode.addItems(['그룹 누적','최신 회차','회차 선택']);row.addWidget(self.mode);row.addWidget(self.cycle);row.addStretch()
         self.mode.setCurrentIndex(1 if slot.get('monitor',{}).get('view')=='latest' else 0)
         self.mode.currentIndexChanged.connect(self.draw);self.cycle.currentIndexChanged.connect(self.draw)
-        self.figure,self.canvas=chart(self.layout_,1150 if is_ent(self.kind) else 620 if self.kind=='spam' else 400)
+        self.figure,self.canvas=chart(self.layout_,1150 if is_ent(self.kind) else 620 if self.kind in ('spam','rabi_scan') else 400)
         if self.kind=='spam':
             from .queue_spam_plot import SpamPlot
             self.spam_plot=SpamPlot(self.figure,self.canvas)
@@ -63,7 +63,7 @@ class WorkflowPanel(QtWidgets.QGroupBox):
         self.signature=signature
         self.setTitle(slot['name']+(' · 설정 '+slot['profile'][:6] if slot.get('variant') else ''))
         self.setToolTip(json.dumps(slot['records'][0]['settings'],ensure_ascii=False,indent=2) if slot['records'] else '')
-        if is_ent(self.kind) or self.kind in ('ion','spam'):
+        if is_ent(self.kind) or self.kind in ('ion','spam','rabi_scan'):
             selected=self.cycle.currentData()
             cycles=sorted({r['cycle'] for r in slot['records']})
             if cycles!=self.cycle_values:
@@ -100,6 +100,11 @@ class WorkflowPanel(QtWidgets.QGroupBox):
             if self.kind=='ion':self.draw_ion()
             elif self.kind=='spam':
                 if self.draw_spam() is False:return
+            elif self.kind=='rabi_scan':
+                from labremote.experiments.characterization.rabi_scan.model import draw_runs
+                records=self.selected_records();draw_runs(self.figure,records)
+                points=[p for r in records for p in r['points']]
+                self.summary.setText(f"Rabi Scan · {len(records)} 실행 · 측정 완료 {sum(p['status']=='completed' for p in points)} · 유효 Fit {sum(bool(p.get('metrics',{}).get('valid')) for p in points)} · 회차별 곡선, Fit 실패는 빈 구간")
             else:self.draw_ent()
             if self.kind=='ion':self.figure.tight_layout(pad=1.5)
             if not is_ent(self.kind):self.canvas.draw_idle()

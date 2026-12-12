@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 from labremote.configuration.preset_paths import experiment_preset_path
 """Independent SPAM 2D Scan editor and live result viewer."""
@@ -222,8 +223,8 @@ class SpamScanTab(W.QWidget):
         self.hint = W.QLabel('회색: 미측정 / 유효 데이터 없음 · ×: 실패/중단 · Fidelity는 accepted sample 기준'); self.hint.setWordWrap(True); right.addWidget(self.hint)
         self.x.changed.connect(self.axis_changed); self.y.changed.connect(self.axis_changed)
         self.populate_spam(spam.load('spam', chamber))
-        self.timer = ChangeRefresh(self); self.timer.setInterval(500); self.timer.timeout.connect(self.controls); self.timer.start()
-        worker.task_progress.connect(self.progress)
+        self.timer = ChangeRefresh(self,tasks=('SPAM_2D_SCAN',), connections=('windfreak','sg384','anapico','dds4')); self.timer.setInterval(500); self.timer.timeout.connect(self.controls); self.timer.start()
+        self.result_updates=subscribe_results(self,worker,self.progress,'SPAM_2D_SCAN', chamber=chamber)
         self.controls()
 
     def workers(self):
@@ -285,7 +286,7 @@ class SpamScanTab(W.QWidget):
 
     def progress(self, label, state):
         runner = self.worker.spam_scan_runner
-        if label != 'SPAM_2D_SCAN' or state.get('chamber') != self.chamber or state.get('run_id') != runner.state.get('run_id'): return
+        if label != 'SPAM_2D_SCAN' or state.get('chamber') != self.chamber: return
         if self.run_id != state['run_id']:
             self.result_loader.cancel()
             self.selected = None; self.revision = None

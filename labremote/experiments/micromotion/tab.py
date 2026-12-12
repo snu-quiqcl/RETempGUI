@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 from labremote.devices.fpga.mapping import settings_path, signal_token
 from labremote.devices.fpga.mapping import bound_methods
@@ -14,6 +15,7 @@ from labremote.experiments.micromotion.plotting import draw, phase_text
 
 @bound_methods(None)
 class MicromotionPage(W.QWidget):
+    progress_label='MICROMOTION'
     verification_requested=QtCore.pyqtSignal()
 
     def __init__(self,worker,bindings,mode,parent=None):
@@ -102,8 +104,8 @@ class MicromotionPage(W.QWidget):
         try:self.populate(self.saved_settings('EC'))
         except Exception as exc:self.populate(config.defaults());self.status.setText(str(exc))
         self.report=self.empty_report();self.render()
-        worker.task_progress.connect(self.progress)
-        self.timer=ChangeRefresh(self);self.timer.timeout.connect(self.tick);self.timer.start(500)
+        self.result_updates=subscribe_results(self,worker,self.progress,self.progress_label, accept=self.accept_progress)
+        self.timer=ChangeRefresh(self,tasks=(self.progress_label,), connections=('dac','sg384'));self.timer.timeout.connect(self.tick);self.timer.start(500)
         split.setSizes([340,1000]);self.tick()
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,scroll)
@@ -196,8 +198,13 @@ class MicromotionPage(W.QWidget):
         self.slider.setEnabled(bool((self.report or {}).get('valley',{}).get('valid')))
         self.apply.setEnabled(connected and self.can_apply())
 
+    def accept_progress(self,state):
+        report=state.get('report')
+        mode=(report or {}).get('mode')
+        return ('correlation' if mode=='apply' else mode)==self.experiment_mode
+
     def progress(self,label,state):
-        if label!='MICROMOTION' or state.get('run_id')!=self.worker.micromotion_runner.state.get('run_id'):return
+        if label!='MICROMOTION':return
         report=state.get('report')
         report_mode=report.get('mode') if report else self.worker.micromotion_runner.settings.get('mode')
         destination='correlation' if report_mode=='apply' else report_mode
@@ -208,6 +215,7 @@ class MicromotionPage(W.QWidget):
             if report_mode=='apply' and report:self.populate(report['settings'])
         if 'report' in state:self.pending=state['report']
         if state.get('error'):self.status.setText(state['error'])
+        self.tick()
 
     def tick(self):
         if not self.worker.micromotion_runner.running():self.refresh_dacs()

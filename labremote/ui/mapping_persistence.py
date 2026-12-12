@@ -12,6 +12,7 @@ def destination(view):
     ch=ch.currentText() if hasattr(ch,'currentText') else ch
     if name=='FluorescenceTab':rel=f'characterization/fluorescence_{ch}.json'
     elif name=='RabiTab':rel=f'characterization/rabi_{ch}.json'
+    elif name=='RabiScanTab':rel=f'characterization/rabi_scan_{ch}.json'
     elif name=='PulseExperimentTab':rel=f'characterization/{view.kind}_{ch}.json'
     elif name=='SpamScanTab':rel=f'characterization/spam_2d_{ch}.json'
     elif name=='DecayExperimentTab':rel=f'decay/{ch}_{view.mode}.json'
@@ -64,6 +65,7 @@ def bind(view):
             c=read(path)
             if c.get('document_type')=='entanglement_settings':c=c['settings']
             if type(view).__name__=='SpamScanTab':c=c['spam']
+            if type(view).__name__=='RabiScanTab':c=c['rabi']
             if type(view).__name__=='DecayScanTab':c=c['decay']
             for table in tables:
                 if not any(spec.path[0] in c for spec in routing.routes(table.experiment,c,table.mode,all_fields=True)):continue
@@ -130,7 +132,7 @@ def _restore_view(state,prefix,view):
         c=snapshot(view);applied=[]
         old=experiment_prefix(view,view.worker.name)
         for table in view.findChildren(MappingEditor):
-            target=c['spam'] if type(view).__name__=='SpamScanTab' else c
+            target=c['spam'] if type(view).__name__=='SpamScanTab' else c['rabi'] if type(view).__name__=='RabiScanTab' else c
             for spec in routing.routes(table.experiment,target,table.mode,all_fields=True):
                 path_parts=spec.path;head=path_parts[0]
                 suffix='/'.join(map(str,path_parts))

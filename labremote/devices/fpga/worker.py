@@ -20,6 +20,8 @@ class FPGAWorker(AcquisitionWorker):
         self.fluorescence_runner=FluorescenceRunner(self)
         from labremote.experiments.characterization.rabi.runner import RabiRunner
         self.rabi_runner=RabiRunner(self)
+        from labremote.experiments.characterization.rabi_scan.runner import RabiScanRunner
+        self.rabi_scan_runner=RabiScanRunner(self)
         from labremote.experiments.characterization.shared.pulse_runner import PulseRunner
         from labremote.experiments.decay.runner import DecayRunner
         self.decay_runner=DecayRunner(self)

@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 from labremote.configuration.experiment_settings import read as read_settings, save as save_settings
 from labremote.configuration.preset_paths import experiment_preset_path
@@ -67,8 +68,8 @@ class PhaseRabiTab(W.QWidget):
         from matplotlib.figure import Figure
         from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
         self.figure=Figure(figsize=(9,7),constrained_layout=True);self.canvas=FigureCanvasQTAgg(self.figure);right.addWidget(self.canvas,1)
-        worker.task_progress.connect(self.progress)
-        self.timer=ChangeRefresh(self);self.timer.setInterval(400);self.timer.timeout.connect(self.controls);self.timer.start()
+        self.result_updates=subscribe_results(self,worker,self.progress,self.runner.label)
+        self.timer=ChangeRefresh(self,tasks=(self.runner.label,));self.timer.setInterval(400);self.timer.timeout.connect(self.controls);self.timer.start()
         self.draw();self.controls()
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,scroll)

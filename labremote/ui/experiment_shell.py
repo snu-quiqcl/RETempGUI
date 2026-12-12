@@ -76,7 +76,9 @@ class ExperimentShellMixin:
         self.device_tabs.addTab(self.queue_monitor,'Queue Monitor')
         self.monitor_tab=MonitorDashboard(lambda:self.family_tabs,self)
         self.device_tabs.addTab(self.monitor_tab,'Monitor');self.device_tabs.setCurrentWidget(self.home)
-        self.equipment_timer=ChangeRefresh(self);self.equipment_timer.setInterval(200);self.equipment_timer.timeout.connect(self.refresh_experiment_home);self.equipment_timer.start()
+        self.equipment_timer=ChangeRefresh(self,kinds=('connected','disconnected','task_changed','handle_changed','failure','finished'),visible_only=False,
+            predicate=lambda w,k,p:k!='handle_changed' or bool(p and p[0].action in ('CONNECT','DISCONNECT')))
+        self.equipment_timer.timeout.connect(self.refresh_experiment_home);self.equipment_timer.start()
         self.queue_tab.state_changed.connect(lambda *_:self.equipment_timer.request())
         self.workflow_tab.idle.connect(self.equipment_timer.request)
         self._bind_oven_names(self.equipment_profile)

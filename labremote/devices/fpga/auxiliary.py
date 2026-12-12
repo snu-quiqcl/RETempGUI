@@ -5,6 +5,20 @@ from .mapping import EDITING, OUTPUTS
 EXPERIMENTS = ('rabi', 'ramsey', 'spam', 'entanglement', 'entanglement_no_mirror')
 
 
+def off_mode(c):
+    mode=c.get('aux_off','both')
+    if mode not in ('mw','detection','both'):raise ValueError('Select AUX OFF during MW, Detection, or both')
+    return mode
+
+
+def normalize(c):
+    return dict(c,aux_off=off_mode(c))
+
+
+def window_pin(token, mode, window):
+    return token if mode in (window,'both') else None
+
+
 def resolve(token):
     if token is None:
         return None

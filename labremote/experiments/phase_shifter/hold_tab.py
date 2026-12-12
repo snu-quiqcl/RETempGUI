@@ -87,8 +87,9 @@ class PhaseHoldTab(QtWidgets.QWidget):
             worker.connected.connect(self.invalidate)
         if hasattr(worker, 'handle_changed'):
             worker.handle_changed.connect(self.other_command)
-        worker.task_progress.connect(self.experiment_progress)
-        self.timer = ChangeRefresh(self)
+        # Actual FPGA command events above invalidate the held output. Result
+        # plotting updates are not additional physical output changes.
+        self.timer = ChangeRefresh(self,kinds=('connected','disconnected','handle_changed'))
         self.timer.setInterval(150)
         self.timer.timeout.connect(self.controls)
         self.timer.start()

@@ -1,6 +1,6 @@
 """Ramsey sweep with clock-compensated, FPGA-local long precession steps."""
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram, reg
-from labremote.devices.fpga.auxiliary import set_level
+from labremote.devices.fpga.auxiliary import set_level, off_mode
 
 def delay_clocks(s, ticks, label):
     """Emit exactly ticks clocks; reg13 is private scratch, not a scan counter.
@@ -28,6 +28,7 @@ def delay_clocks(s, ticks, label):
 
 
 def build_program(config,hd):
+    mode=off_mode(config);aux=config['roles'].get('AUX')
     if not 4 <= config['precession_time'] <= 1_000_000_000:
         raise ValueError('Precession step must be 0.04 us to 10 s')
     T_cool = config['T_cool']
@@ -71,8 +72,7 @@ def build_program(config,hd):
     s.set_output_port(hd.external_control_port, [(AOM_on_off, 0)], 'End Initialization')
     s.wait_n_clocks(T_wait_for_aom_off, 'Wait for the AOM completely off')
     s.set_output_port(hd.external_control_port, [(EOM_2_1GHz, 0)], 'End Initialization')
-    # Stay OFF across both pi/2 pulses, free precession and ensuing detection.
-    set_level(s, config['roles'].get('AUX'), 0)
+    if mode in ('mw','both'):set_level(s,aux,0)
     s.first_microwave = s.set_output_port(hd.MW_port, [(Microwave_12_6GHz, 1)], 'Start half pi control')
     s.wait_n_clocks(half_pi_time - 2, 'Interval for 5000 * 10 ns = 50 us')
     s.branch_if_equal('second_microwave', control_free_precession_R, 0, 'Microwave is off when counter is 0')
@@ -89,6 +89,8 @@ def build_program(config,hd):
     s.second_microwave = s.set_output_port(hd.MW_port, [(Microwave_12_6GHz, 1)], 'Another half time')
     s.wait_n_clocks(half_pi_time - 7, 'Interval for 5000 * 10 ns = 50 us')
     s.set_output_port(hd.MW_port, [(Microwave_12_6GHz, 0)], 'Another half time')
+    if mode=='mw':set_level(s,aux,1)
+    elif mode=='detection':set_level(s,aux,0)
     s.set_output_port(hd.external_control_port, [(AOM_on_off, 1)], 'Start Detection')
     s.trigger_out([hd.PMT_counter_reset], 'Reset single counter')
     s.nop()

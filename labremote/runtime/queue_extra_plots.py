@@ -49,7 +49,7 @@ def export(root,steps,partial):
             c=doc.get('settings',cfg.get('settings',cfg))
             if not kind:
                 kind='scan' if (base/'heatmap.npz').exists() else 'fluorescence' if (base/'analysis.npz').exists() else 'rabi' if (base/'points.json').exists() else None
-            if kind not in ('hom','decay','ramsey','spin_echo','initialization','rabi','fluorescence','scan','micromotion','spam_2d'):continue
+            if kind not in ('hom','decay','ramsey','spin_echo','initialization','rabi','rabi_scan','fluorescence','scan','micromotion','spam_2d'):continue
             # Frequency and route are part of scientific identity, not run IDs.
             identity=dict(settings=c,frequency_hz=cfg.get('frequency_hz'),mapping=cfg.get('mapping'),mode=doc.get('mode'))
             key=(step['job_id'],kind,settings_key(identity))
@@ -77,6 +77,9 @@ def export(root,steps,partial):
                     if b['complete']:acc.add(dict(batch=len(acc.batches),histograms=b['histograms'],trials=b['trials'],batch_complete=True,elapsed_s=b['elapsed_s']))
             if not acc.batches:continue
             DecayPlot(fig,c).update(acc.data())
+        elif kind=='rabi_scan':
+            from labremote.experiments.characterization.rabi_scan.model import draw_runs
+            draw_runs(fig,[dict(points=read_json(path.parent/'points.json')) for path,d,_,cfg in rows])
         elif kind in ('ramsey','spin_echo','initialization','rabi'):
             points=merge_points([p for path,d,_,cfg in rows if d['status']=='completed' for p in read_json(path.parent/'points.json')])
             if not points:continue

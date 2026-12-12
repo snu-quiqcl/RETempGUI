@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 from labremote.devices.fpga.mapping import bound_methods
 """Four scan runners share the FPGA operation FIFO only while measuring."""
@@ -108,8 +109,12 @@ class MotorScanTab(QtWidgets.QWidget):
         note=QtWidgets.QLabel('Absolute coordinates · 1000 µm = 1 mm · X ascends each row · No automatic return')
         settings.addWidget(note)
         self.config_widgets=[self.load_btn,self.z_enabled,self.channel,self.directory,browse,*self.fields.values()]
-        worker.task_progress.connect(self.progress);worker.task_changed.connect(self.changed)
-        self.timer=ChangeRefresh(self);self.timer.timeout.connect(self.tick);self.timer.start(1000);self.tick()
+        self.result_updates=subscribe_results(self,worker,self.progress,'MOTOR_SCAN', scan=number)
+        self.timer=ChangeRefresh(self,tasks=('MOTOR_SCAN','MOTOR_GOTO_MAX'),connections=('motors',),
+            kinds=('connected','disconnected','task_changed','handle_changed','snapshot'),
+            workers=lambda:[api.worker for a in 'xyz' for api in (self.motor_api(a),) if api is not None],
+            predicate=lambda w,k,p:k not in ('handle_changed','snapshot') or w is not self.worker)
+        self.timer.timeout.connect(self.tick);self.timer.start();self.tick()
         # Keep acquisition actions/results visible while the entire settings column hides.
         settings.removeItem(line);root.addLayout(line)
         root.removeWidget(self.settings_panel)
@@ -343,7 +348,9 @@ class MotorScanTab(QtWidgets.QWidget):
     def start(self):
         try:
             x,y,settings,z=self.request()
-            self.api.start_scan(x,y,settings,z_motor=z);self.controls()
+            handle=self.api.start_scan(x,y,settings,z_motor=z)
+            if handle.error:raise handle.error
+            self.controls()
         except Exception as exc:self.status.setText(str(exc))
 
     def progress(self,label,state):
@@ -375,7 +382,11 @@ class MotorScanTab(QtWidgets.QWidget):
             self.zoom_selector.set_active(self.zoom_btn.isChecked())
             colorbar=self.figure.colorbar(self.image,ax=self.axes);colorbar.set_label('PMT counts (mean)',color='#dce5f4');colorbar.ax.tick_params(colors='#dce5f4')
             self.axes.set_xlabel('X position (um)',color='#dce5f4');self.axes.set_ylabel('Y position (um)',color='#dce5f4');self.figure.subplots_adjust(left=.10,right=.88,bottom=.12,top=.94)
-        if self.data is not None and state.get('point') is not None:
+        if self.data is not None and '_display_points' in state:
+            for p in state['_display_points']:
+                iz,iy,ix=p['index'];plane=self.data[iz] if self.z_values else self.data
+                plane[iy,ix]=p['value']
+        elif self.data is not None and state.get('point') is not None:
             ix,iy,value=state['point'];iz=state.get('iz',0)
             plane=self.data[iz] if self.z_values else self.data;plane[iy,ix]=value
         if self.z_values and self.follow_z.isChecked():self.view_plane.setCurrentIndex(state.get('iz',0))

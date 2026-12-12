@@ -32,7 +32,8 @@ def settings(value=None):
 
 def normalize(c):
     if not isinstance(c, dict):raise ValueError('Expected RE settings object')
-    return dict(deepcopy(c), ion_check=settings(c.get('ion_check')))
+    from labremote.devices.fpga.auxiliary import normalize as normalize_aux
+    return dict(normalize_aux(deepcopy(c)), ion_check=settings(c.get('ion_check')))
 
 
 def enabled(c):

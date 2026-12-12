@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 from labremote.ui.responsive import FlowLayout
 from labremote.ui.pin_selector import PinSelector
@@ -93,8 +94,8 @@ class FluorescenceTab(QtWidgets.QWidget):
         self.config_valid=False
         try:self.populate(config.load_settings(chamber),default_fixed=True);self.config_valid=True
         except Exception as exc:self.status.setText(str(exc))
-        worker.task_progress.connect(self.progress)
-        self.timer=ChangeRefresh(self);self.timer.setInterval(300);self.timer.timeout.connect(self.controls);self.timer.start();self.controls()
+        self.result_updates=subscribe_results(self,worker,self.progress,'FLUORESCENCE', chamber=chamber)
+        self.timer=ChangeRefresh(self,tasks=('FLUORESCENCE',));self.timer.setInterval(300);self.timer.timeout.connect(self.controls);self.timer.start();self.controls()
 
     def populate(self,value,default_fixed=False):
         for key,field in self.fields.items():field.setValue(value[key])
@@ -181,7 +182,6 @@ class FluorescenceTab(QtWidgets.QWidget):
 
     def progress(self,label,state):
         if label!='FLUORESCENCE' or state.get('chamber')!=self.chamber:return
-        if state.get('run_id')!=self.worker.fluorescence_runner.state.get('run_id'):return
         if self.run_id!=state['run_id']:
             self.rendered_id=None;self.result_data=None;self.result_report=None;self._display_run_id=None
             self.batch_table.setRowCount(0);self.batch_selector.setEnabled(False);self.export_button.setEnabled(False)

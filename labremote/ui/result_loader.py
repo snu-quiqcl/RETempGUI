@@ -11,6 +11,7 @@ class ResultLoader(QtCore.QObject):
         super().__init__(parent)
         self.future = None
         self.finished.connect(self.complete)
+        parent.installEventFilter(self)
 
     def start(self, read, ready, failed):
         self.cancel()
@@ -35,9 +36,15 @@ class ResultLoader(QtCore.QObject):
     @QtCore.pyqtSlot(object)
     def complete(self,future):
         if future is not self.future:return
+        if not self.parent().isVisible():return
         self.future = None
         try:
             value = future.result()
             self.ready(value)
         except Exception as exc:
             self.failed(str(exc))
+
+    def eventFilter(self,obj,event):
+        if event.type()==QtCore.QEvent.Show and self.future is not None and self.future.done():
+            QtCore.QTimer.singleShot(0,self.poll)
+        return False

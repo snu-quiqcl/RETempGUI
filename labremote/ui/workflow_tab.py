@@ -56,7 +56,7 @@ class WorkflowTab(QtWidgets.QWidget):
         self.fpga_selector=QtWidgets.QComboBox()
         self.fpga_selector.addItem('FPGA 미사용',None);layout.addWidget(self.fpga_selector)
         self.fixed_fpga=None
-        self.target_timer=ChangeRefresh(self);self.target_timer.setInterval(300)
+        self.target_timer=ChangeRefresh(self,kinds=('connected','disconnected'),families=('fpga',));self.target_timer.setInterval(300)
         self.target_timer.timeout.connect(self.refresh_fpga);self.target_timer.start()
         note = QtWidgets.QLabel('파일의 main(devices)를 실행합니다. 각 operation 뒤에 .wait()를 붙이면 순서대로 실행됩니다.')
         note.setWordWrap(True)

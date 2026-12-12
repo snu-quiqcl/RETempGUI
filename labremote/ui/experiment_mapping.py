@@ -49,8 +49,13 @@ class MappingEditor(W.QGroupBox):
             self.auxiliary_layout=W.QVBoxLayout(self.auxiliary_panel)
             checkbox,_=self.optional['AUX']
             self.options.removeWidget(checkbox);self.auxiliary_layout.addWidget(checkbox)
-            description=W.QLabel('냉각·초기화 ON / MW·형광 검출 OFF / 종료·중단 시 ON\n'
-                                 'Ramsey: 첫 π/2부터 자유진화·두 번째 π/2까지 OFF 유지')
+            self.aux_off=W.QComboBox();self.aux_off.setProperty('persistInput',False)
+            for label,value in [('MW + Detection OFF','both'),('MW 구간만 OFF','mw'),('Detection 구간만 OFF','detection')]:self.aux_off.addItem(label,value)
+            self.auxiliary_layout.addWidget(self.aux_off)
+            self.aux_off.currentIndexChanged.connect(lambda *_:self.changed.emit() if not self._loading else None)
+            description=W.QLabel('선택 구간만 OFF / 냉각·초기화 및 종료·중단 시 ON\n'
+                                 'Ramsey MW: 첫 π/2 → 자유진화 → 두 번째 π/2\n'
+                                 'RE Detection: state readout + 시작·종료 Ion Check')
             description.setWordWrap(True);self.auxiliary_layout.addWidget(description)
             root.addWidget(self.auxiliary_panel)
         note=W.QLabel('물리 핀은 FPGA 공통 설정에서 관리합니다. 이 표는 역할과 UI 닉네임의 연결만 저장합니다.')
@@ -74,12 +79,16 @@ class MappingEditor(W.QGroupBox):
         self._loading=True
         try:
             self._settings=routing.normalize(c,self.experiment,self.mode,self.worker.profile)
+            if self.auxiliary_panel is not None:
+                from labremote.devices.fpga.auxiliary import off_mode
+                with QtCore.QSignalBlocker(self.aux_off):self.aux_off.setCurrentIndex(self.aux_off.findData(off_mode(c)))
             if self.experiment in ('rabi','spam'):
                 with QtCore.QSignalBlocker(self.detector_count):
                     self.detector_count.setCurrentIndex(self.detector_count.findData(c.get('detector_count',1)))
             for role,(box,path) in self.optional.items():
                 active=routing.get(c,path) is not None if role=='AUX' else bool(routing.get(c,path))
                 with QtCore.QSignalBlocker(box):box.setChecked((options or {}).get(role,active))
+            if self.auxiliary_panel is not None:self.aux_off.setEnabled(self.optional['AUX'][0].isChecked())
             specs=routing.routes(self.experiment,self._settings,self.mode,all_fields=True)
             selected=routing.routes(self.experiment,self._settings,self.mode)
             for r in specs:
@@ -136,6 +145,7 @@ class MappingEditor(W.QGroupBox):
 
     def apply(self,c):
         result=deepcopy(c)
+        if self.auxiliary_panel is not None:result['aux_off']=self.aux_off.currentData()
         # Inactive selections survive a mode/option change but are not validated.
         for spec in routing.routes(self.experiment,self._settings,self.mode,all_fields=True):
             routing.put(result,spec.path,routing.get(self._settings,spec.path))

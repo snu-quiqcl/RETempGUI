@@ -12,6 +12,9 @@ from labremote.experiments.micromotion.tab import MicromotionPage
 
 @bound_methods(None)
 class TwoRFCompensationPage(MicromotionPage):
+    progress_label='TWO_RF_COMPENSATION'
+
+    def accept_progress(self,state):return True
     def __init__(self, worker, bindings, parent=None):
         super().__init__(worker, bindings, 'scan', parent)
         self.setObjectName('micromotion_two_rf')
@@ -139,6 +142,7 @@ class TwoRFCompensationPage(MicromotionPage):
         if state.get('run_id') != self.worker.two_rf_runner.state.get('run_id'):return
         if 'report' in state:self.pending = state['report']
         self.status.setText(state.get('error') or state.get('phase') or state.get('status',''))
+        self.tick()
 
     def tick(self):
         if not hasattr(self, 'two_fields'):return

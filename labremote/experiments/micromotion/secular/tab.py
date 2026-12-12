@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 """Micromotion subpage: AFG frequency scan, no DAC controls."""
 import json
@@ -68,10 +69,10 @@ class SecularScanPage(W.QWidget):
         self.figure=Figure(figsize=(10,7));self.canvas=FigureCanvasQTAgg(self.figure)
         layout.addWidget(NavigationToolbar2QT(self.canvas,self));layout.addWidget(self.canvas,1)
         self.canvas.mpl_connect('button_press_event',self.select_point)
-        worker.task_progress.connect(self.progress)
+        self.result_updates=subscribe_results(self,worker,self.progress,'SECULAR_SCAN')
         self.chamber.currentTextChanged.connect(self.change_chamber)
         self.load_settings()
-        self.timer=ChangeRefresh(self);self.timer.setInterval(500);self.timer.timeout.connect(self.tick);self.timer.start()
+        self.timer=ChangeRefresh(self,tasks=('SECULAR_SCAN',), connections=('afg2105',));self.timer.setInterval(500);self.timer.timeout.connect(self.tick);self.timer.start()
         split.setSizes([360,900]);self.tick();self.render()
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,scroll)
@@ -130,6 +131,7 @@ class SecularScanPage(W.QWidget):
         if label!='SECULAR_SCAN' or state.get('run_id')!=self.worker.secular_runner.state.get('run_id'):return
         if 'report' in state:self.pending=state['report']
         if state.get('error'):self.status.setText(state['error'])
+        self.tick()
 
     def tick(self):
         if not self.worker.secular_runner.running():

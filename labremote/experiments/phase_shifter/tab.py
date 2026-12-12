@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 from labremote.configuration.experiment_settings import read as read_settings, save as save_settings
 from labremote.configuration.preset_paths import experiment_preset_path
@@ -168,8 +169,8 @@ class PhaseShifterTab(QtWidgets.QWidget):
         self.open_result_button.clicked.connect(self.open_result)
         right.addWidget(self.open_result_button)
         self.mapping.selection_changed.connect(self.controls)
-        worker.task_progress.connect(self.progress)
-        self.timer = ChangeRefresh(self)
+        self.result_updates=subscribe_results(self,worker,self.progress,self.runner.label)
+        self.timer = ChangeRefresh(self,tasks=(self.runner.label,))
         self.timer.setInterval(300)
         self.timer.timeout.connect(self.controls)
         self.timer.start()

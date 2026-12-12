@@ -131,7 +131,7 @@ class MonitorDashboard(QtWidgets.QWidget):
         self.scroll=QtWidgets.QScrollArea();self.scroll.setWidgetResizable(True)
         self.content=QtWidgets.QWidget();self.grid=QtWidgets.QGridLayout(self.content);self.grid.setAlignment(QtCore.Qt.AlignTop);self.scroll.setWidget(self.content);root.addWidget(self.scroll,1)
         self.columns.valueChanged.connect(self.selection_changed);reload_button.clicked.connect(self.reload_config)
-        self.timer=ChangeRefresh(self);self.timer.setInterval(500);self.timer.timeout.connect(self.refresh)
+        self.timer=ChangeRefresh(self,families=FAMILIES);self.timer.setInterval(500);self.timer.timeout.connect(self.refresh)
 
     def showEvent(self,event):
         super().showEvent(event);self.refresh();self.timer.start()

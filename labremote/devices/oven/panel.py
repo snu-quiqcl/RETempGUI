@@ -83,7 +83,7 @@ class OvenPanel(QtWidgets.QGroupBox):
         self.psu.task_progress.connect(lambda label,state:self._progress(state))
         self.psu.handle_changed.connect(self._operation_changed)
         self.relays.handle_changed.connect(self._operation_changed)
-        self.timer = ChangeRefresh(self);self.timer.setInterval(250)
+        self.timer = ChangeRefresh(self,visible_only=False,predicate=lambda w,k,p:w in (self.psu,self.relays,self.ccd_panel.worker));self.timer.setInterval(250)
         self.timer.timeout.connect(self._tick);self.timer.start()
 
     def _profile(self):

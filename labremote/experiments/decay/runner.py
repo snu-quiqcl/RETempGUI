@@ -59,7 +59,7 @@ class DecayRunner(WorkflowTask):
             final['completed_batches']=len(data['batches'])
             config.save(folder/'results.json',dict(report,configuration=metadata,
                 axes=dict(decay_time_ns=[i*1.25 for i in range(c['MAX_TIME_DIFFERENCE'])]),batches=batch_records,final=final))
-        self.publish(chamber=c['chamber'],mode=c['mode'],phase='Starting',folder=str(folder),total=c['outer_loop'])
+        self.publish(chamber=c['chamber'],mode=c['mode'],settings=c,phase='Starting',folder=str(folder),total=c['outer_loop'])
         checkpoint()
         try:
             with (folder/'raw_fifo.csv').open('w',newline='',encoding='utf-8') as raw:

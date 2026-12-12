@@ -1,8 +1,9 @@
 """Original Rabi timing/order, explicit experiment-local hardware aliases."""
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram, reg
-from labremote.devices.fpga.auxiliary import set_level
+from labremote.devices.fpga.auxiliary import set_level, off_mode
 
 def setup_rabi_program(qubit_control_index, config, hd, *, sweep=False):
+    mode=off_mode(config);aux=config['roles'].get('AUX')
     T_cool = config['T_cool']
     T_cool_repeat = config['T_cool_repeat']
     WAIT_AOM = config['WAIT_AOM']
@@ -60,15 +61,18 @@ def setup_rabi_program(qubit_control_index, config, hd, *, sweep=False):
     s.set_output_port(hd.external_control_port, [(AOM, 0)], 'End Initialization')
     s.wait_n_clocks(WAIT_AOM, 'Wait for the AOM completely off')
     s.set_output_port(hd.external_control_port, [(EOM_2G, 0)], 'End Initialization')
-    # Both the zero-MW branch and driven shots enter detection with AUX OFF.
-    set_level(s, config['roles'].get('AUX'), 0)
+    if mode=='both':set_level(s,aux,0)
     s.branch_if_equal('start_detection', qubit_control_time_R, 0, 'Microwave is off when reg[6] is 0')
+    if mode=='mw':set_level(s,aux,0)
     s.set_output_port(hd.MW_port, [(MW_12G, 1)], 'Start pi pulse')
     s.repeat_microwave = s.wait_n_clocks(T_mw_step - 7, '1US=')
     s.add(count_microwave_R, count_microwave_R, 1, 'count_microwave_R++')
     s.branch_if_less_than('repeat_microwave', count_microwave_R, qubit_control_time_R, 'Repeat until microwave is on for wanted time')
     s.set_output_port(hd.MW_port, [(MW_12G, 0)], 'Stop pi pulse')
-    s.start_detection = s.trigger_out(resets, 'Reset counters')
+    if mode=='mw':set_level(s,aux,1)
+    first=set_level(s,aux,0) if mode=='detection' else None
+    reset=s.trigger_out(resets, 'Reset counters')
+    s.start_detection=reset if first is None else first
     s.set_output_port(hd.counter_control_port, [(bit, 1) for bit in enables], 'Start counters')
     s.set_output_port(hd.external_control_port, [(EOM_14G_1, 0), (EOM_14G_2, 0), (AOM, 1)], 'Start Detection')
     s.wait_n_clocks(T_det, 'Detecting')

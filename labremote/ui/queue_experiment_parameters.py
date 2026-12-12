@@ -12,7 +12,7 @@ class ExperimentParameters(W.QWidget):
         note.setWordWrap(True);root.addWidget(note)
         scroll=W.QScrollArea();scroll.setWidgetResizable(True);root.addWidget(scroll)
         body=W.QWidget();scroll.setWidget(body);form=W.QFormLayout(body)
-        excluded={'detector_count','schema_version','fpga_mapping','roles','mapping','phase_outputs','outputs','detector_nickname','trg_pin','pmt_pin','counter_pin','pmt','hardware_definition_module'}
+        excluded={'aux_off','detector_count','schema_version','fpga_mapping','roles','mapping','phase_outputs','outputs','detector_nickname','trg_pin','pmt_pin','counter_pin','pmt','hardware_definition_module'}
         entries=[(key,(key,),value) for key,value in parameters.get('settings',{}).items()]
         if parameters.get('kind')=='DecayScanTab':
             entries += [('decay.'+key,('decay',key),value) for key,value in parameters['settings']['decay'].items()]

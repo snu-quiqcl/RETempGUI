@@ -2,11 +2,8 @@ from labremote.runtime.queue_archive import active as queue_archive_active
 from labremote.runtime.storage_paths import compact_run_folder
 """A two-dimensional outer loop around the unchanged SPAM PulseRunner."""
 import csv
-import math
-from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
-from labremote.api.devices import device_api
 from labremote.devices.fpga.mapping import bound_methods, write_snapshot
 from labremote.data_paths import characterization_directory
 from labremote.runtime.workflow_runner import WorkflowTask, _TASK_LOCK
@@ -16,8 +13,11 @@ from labremote.experiments.characterization.shared.pulse_runner import PulseRunn
 from labremote.experiments.characterization.shared import config; from labremote.experiments.characterization.spam_scan import model as model
 
 
+from labremote.experiments.characterization.shared.rf_scan import RFScanOperations
+
+
 @bound_methods('spam')
-class SpamScanRunner(WorkflowTask):
+class SpamScanRunner(RFScanOperations, WorkflowTask):
     def __init__(self, worker):
         super().__init__(worker, 'SPAM_2D_SCAN')
         self.exclusive_fpga = True
@@ -52,60 +52,6 @@ class SpamScanRunner(WorkflowTask):
             self.axis_workers = resolved
             request = dict(settings=c, directory=str(characterization_directory(directory, c['spam']['chamber'], 'spam_2d')))
             return self.launch(self._execute, participants, request, parent)
-
-    def validate_device(self, axis):
-        from labremote.runtime.parameters import registry
-        from labremote.configuration.device_config import load_rf_device_config, optional_number, sg_power_cap_dbm
-        p = model.spec(axis)
-        policy = registry().get(axis['family'], model.path(axis))
-        for row in model.axis_plan(axis):
-            policy.validate(row['command'], request=True)
-        if axis['parameter'] == 'power':
-            cfg = load_rf_device_config(axis['family'], axis['device'])
-            cap = (optional_number(cfg, 'channels', axis['channel'], 'limits', 'max_power_dbm')
-                   if axis['family'] == 'windfreak' else sg_power_cap_dbm(cfg, axis['channel']))
-            if cap is not None and max(model.axis_values(axis)) > cap:
-                raise ValueError(f"{axis['device']} power exceeds configured limit {cap} dBm")
-
-    def axis_api(self, key, group=None):
-        axis = self.settings['settings'][key]
-        return device_api(self.axis_workers[key], channel=axis['channel'], group=group or self.group)
-
-    def apply_axis(self, key, value, group=None, native=False):
-        p = model.spec(self.settings['settings'][key])
-        api = self.axis_api(key, group)
-        target = value if native else value * p.scale
-        if p.decimals == 0:
-            target = int(target)
-        return self.call(getattr(api, p.method)(target))
-
-    def read_axis(self, key, planned, point=None):
-        axis = self.settings['settings'][key]
-        p = model.spec(axis)
-        native = self.call(self.axis_api(key).acquire(model.path(axis)))
-        model.number(native, 'Readback ' + key)
-        if point is not None: point['readback_'+key] = float(native)/p.scale
-        from labremote.runtime.parameters import registry
-        policy = registry().get(axis['family'], model.path(axis))
-        policy.validate(native, request=True)
-        # Existing readback policies allow finite transport/calibration error;
-        # record the returned setting, never relabel the request as readback.
-        tolerance = max(policy.abs_tolerance,abs(planned*p.scale)*policy.rel_tolerance,
-                        4*math.ulp(float(planned*p.scale)))
-        if model.is_dds_frequency(axis):
-            tolerance = max(float(model.resolution(axis))*p.scale/2,4*math.ulp(float(native)))
-        if abs(native-planned*p.scale) > tolerance:
-            raise ValueError('축 readback 불일치: ' + key + ' (장비 분해능 / DDS clock을 확인하세요.)')
-        return int(native) if p.decimals==0 else float(native)/p.scale
-
-    def accept_coordinate(self, values, index, actual):
-        previous = values[index]
-        if previous is not None and actual != previous:
-            raise ValueError('같은 축 지점의 readback이 이전 측정과 다릅니다.')
-        for i, value in enumerate(values):
-            if value is None or i==index: continue
-            if (i<index and value>=actual) or (i>index and value<=actual):
-                raise ValueError('장비 readback 후 중복된 축 값 또는 역전된 값이 있습니다.')
 
     def _execute(self):
         c = self.settings['settings']

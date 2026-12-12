@@ -6,7 +6,7 @@ No CCD outputs are written. Individual PMT counts are summed only on host.
 import math
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram, reg
 from labremote.devices.fpga.mapping import hd
-from labremote.devices.fpga.auxiliary import set_level
+from labremote.devices.fpga.auxiliary import set_level, window_pin
 
 
 def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.29,
@@ -16,7 +16,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
                    cooling_us=5.0, initialization_us=1.0,
                    decay_lower_a=86, decay_lower_c=86,
                    coincidence_half_window_bins=10, aom_off_us=.30, stopwatch_wait_us=.21,
-                   aux=None, ion_check=None):
+                   aux=None, ion_check=None, aux_off='both'):
     if basis not in ('zz', 'mw_detuned'):
         raise ValueError('basis must be zz or mw_detuned')
     for value in (groups_per_loop, fpga_loops, inner_trials):
@@ -204,7 +204,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
     s.set_output_port(hd.counter_control_port,
                       [(hd.PMTFA_counter_enable, 0), (hd.PMTFC_counter_enable, 0)])
     from labremote.experiments.entanglement.ion_guard import emit
-    emit(s, hd, ion_check, aux, waiting_time_for_AOM_off)
+    emit(s, hd, ion_check, window_pin(aux,aux_off,'detection'), waiting_time_for_AOM_off)
     s.set_output_port(hd.external_control_port,
                       [(hd.AOMA_out, 1), (hd.AOMC_out, 1),
                        (hd.EOM_7GA1_out, 1), (hd.EOM_7GA2_out, 1),
@@ -308,9 +308,9 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
     s.wait_n_clocks(waiting_time_for_AOM_off, 'Wait for AOM extinction')
     if basis == 'mw_detuned':
         # Keep AUX OFF for the whole EA/EC analysis block, including their gap.
-        set_level(s, aux, 0)
+        set_level(s, window_pin(aux,aux_off,'mw'), 0)
         emit_mw_events(s, hd.external_slow_port, MW_EVENTS)
-        set_level(s, aux, 1)
+        set_level(s, window_pin(aux,aux_off,'mw'), 1)
 
     # No flip-mirror writes or mechanical waits. Measure EA, then EC, with
     # the same two PMTs. Persist individual 16-bit values; sum on the host
@@ -323,7 +323,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
          (hd.EOM_7GC1_out,0),(hd.EOM_7GC2_out,0),(hd.EOM_2GC_out,0)])
     for pin,duration in zip((hd.AOMA_out,hd.AOMC_out),DETECTION_CLOCKS):
         s.wait_n_clocks(waiting_time_for_AOM_off,'Opposite chamber AOM extinction')
-        set_level(s, aux, 0)
+        set_level(s, window_pin(aux,aux_off,'detection'), 0)
         s.set_output_port(hd.external_control_port,[(pin,1)])
         s.trigger_out([hd.PMTFA_counter_reset,hd.PMTFC_counter_reset])
         s.nop()
@@ -333,7 +333,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
         s.set_output_port(hd.counter_control_port,
             [(hd.PMTFA_counter_enable,0),(hd.PMTFC_counter_enable,0)])
         s.set_output_port(hd.external_control_port,[(pin,0)])
-        set_level(s, aux, 1)
+        set_level(s, window_pin(aux,aux_off,'detection'), 1)
         s.read_counter(PMTFA_counter_R,hd.PMTFA_counter_result)
         s.read_counter(PMTFC_counter_R,hd.PMTFC_counter_result)
         for counter in (PMTFA_counter_R,PMTFC_counter_R):
@@ -369,7 +369,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
         s.store_word_to_memory(state_add_R, value_reg)
         s.add(state_add_R, state_add_R, 1)
     # No histogram/readout row leaves the FPGA until the end check passes.
-    emit(s, hd, ion_check, aux, waiting_time_for_AOM_off, stage='end')
+    emit(s, hd, ion_check, window_pin(aux,aux_off,'detection'), waiting_time_for_AOM_off, stage='end')
     s.set_output_port(hd.external_slow_port,
                       [(hd.AOMB_out, 1), (hd.AOMM_out, 1)], 'Cooling after readout')
     s.set_output_port(hd.external_control_port,
@@ -412,4 +412,5 @@ def build_program(settings):
     return build_sequence(**{k:c[k] for k in keys},
         ion_check=c['ion_check'],
         aux=c.get('fpga_mapping', {}).get('AUX'),
+        aux_off=c['aux_off'],
         half_pi_ea_us=c['pi_ea_us']/2, half_pi_ec_us=c['pi_ec_us']/2)

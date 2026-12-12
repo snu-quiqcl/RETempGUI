@@ -1,5 +1,6 @@
 from copy import deepcopy
 from PyQt5 import QtCore
+import threading
 from labremote.runtime.parameters import LIBRARY
 from labremote.devices.windfreak.monitor import empty_snapshot, FLAGS
 
@@ -54,19 +55,33 @@ class LibraryUpdates(QtCore.QObject):
     def __init__(self, worker):
         super().__init__(worker)
         self.worker = worker
+        self.notification_lock=threading.Lock();self.pending=False;self.pending_identity=None
         self.changed.connect(self.apply, QtCore.Qt.QueuedConnection)
-        self.unsubscribe = LIBRARY.subscribe(lambda key, state: self.changed.emit(key, state))
+        self.unsubscribe = LIBRARY.subscribe(self.receive)
         worker.destroyed.connect(self.unsubscribe)
+
+    def receive(self,key,state):
+        # Filter before entering Qt's GUI queue. Unrelated workers do not each
+        # receive every parameter observation from an acquisition.
+        if key[0]!=self.worker._execution_device:return
+        with self.notification_lock:
+            self.pending_identity=key[0]
+            if self.pending:return
+            self.pending=True
+        self.changed.emit(key,state)
 
     def apply(self, key, state):
         w = self.worker
-        if key[0] != w._execution_device: return
+        with self.notification_lock:
+            identity=self.pending_identity if self.pending else key[0]
+            self.pending=False
+        if identity != w._execution_device: return
         with w._lock:
             if w.ps is None and w._snapshot is None: return
             if w.family == 'windfreak':
-                data = current_snapshot(key[0], w._snapshot)
+                data = current_snapshot(identity, w._snapshot)
             else:
-                states = {path: value for (device, path), value in LIBRARY.snapshot().items() if device == key[0]}
+                states = {path: value for (device, path), value in LIBRARY.snapshot().items() if device == identity}
                 data = {path: value.observed if value.quality == 'valid' else value.last_valid
                         for path, value in states.items()}
                 data['_parameter_states'] = {path: dict(quality=value.quality,

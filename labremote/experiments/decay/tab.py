@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 from labremote.ui.responsive import FlowLayout
 from labremote.ui.responsive import ScrollTabs
@@ -54,7 +55,7 @@ class DecayExperimentTab(QtWidgets.QWidget):
         self.figure=Figure(figsize=(14,12));self.canvas=FigureCanvasQTAgg(self.figure);self.canvas.setMinimumSize(900,850);plot_scroll=QtWidgets.QScrollArea();plot_scroll.setWidgetResizable(True);plot_scroll.setWidget(self.canvas);layout.addWidget(plot_scroll,1);split.setSizes([420,900])
         try:self.populate(config.load(chamber,mode))
         except Exception as exc:self.populate(config.defaults(chamber,mode));self.status.setText(str(exc))
-        worker.task_progress.connect(self.progress);self.timer=ChangeRefresh(self);self.timer.timeout.connect(self.controls);self.timer.start(300);self.controls()
+        self.result_updates=subscribe_results(self,worker,self.progress,'DECAY', chamber=chamber, mode=mode);self.timer=ChangeRefresh(self,tasks=('DECAY',));self.timer.timeout.connect(self.controls);self.timer.start(300);self.controls()
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,scroll)
     def populate(self,c):
@@ -103,13 +104,13 @@ class DecayExperimentTab(QtWidgets.QWidget):
         self.fields['waiting_time_for_AOM_on'].setEnabled(not r.running() and self.mode.endswith('single'))
     def progress(self,label,state):
         r=self.worker.decay_runner
-        if label!='DECAY' or (state.get('chamber'),state.get('mode'))!=(self.chamber,self.mode) or state.get('run_id')!=r.state.get('run_id'):return
+        if label!='DECAY' or (state.get('chamber'),state.get('mode'))!=(self.chamber,self.mode):return
         if self.run_id!=state['run_id']:self.run_id=state['run_id'];self.plot=None;self.revision=-1
         self.status.setText(f"{state.get('phase','')} · {state.get('completed_batches',0)}/{state.get('total','?')} batches · {state.get('folder','')}"+(' · '+state['error'] if state.get('error') else ''))
         data=state.get('live')
         if data is not None and data['chunks']!=self.revision:
             try:
-                if self.plot is None:self.plot=DecayPlot(self.figure,r.settings['settings'])
+                if self.plot is None:self.plot=DecayPlot(self.figure,state.get('settings') or r.settings['settings'])
                 self.plot.update(data);self.canvas.draw_idle();self.revision=data['chunks']
             except Exception as exc:self.status.setText('Display: '+str(exc))
     def load_result(self):

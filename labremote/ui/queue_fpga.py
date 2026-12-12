@@ -7,7 +7,7 @@ from labremote.devices.fpga.mapping import editing_settings,Profile,scope,OUTPUT
 from labremote.devices.fpga import routing
 from .experiment_mapping import MappingEditor
 
-KINDS = {'DecayScanTab':'decay','SpamScanTab':'spam','SecularScanPage':'secular','TwoRFCompensationPage':'micromotion','MotorScanTab':'scan','FluorescenceTab':'fluorescence','RabiTab':'rabi','DecayExperimentTab':'decay',
+KINDS = {'RabiScanTab':'rabi','DecayScanTab':'decay','SpamScanTab':'spam','SecularScanPage':'secular','TwoRFCompensationPage':'micromotion','MotorScanTab':'scan','FluorescenceTab':'fluorescence','RabiTab':'rabi','DecayExperimentTab':'decay',
          'G2Tab':'g2','HOMTab':'hom','EntanglementTab':'entanglement','EntanglementNoMirrorTab':'entanglement_no_mirror','IonCheckTab':'ion_check',
          'MicromotionPage':'micromotion','PhaseShifterTab':'phase_shifter','PhaseHoldTab':'phase_shifter','PhaseRabiTab':'phase_shifter','HalfPiRamseyTab':'phase_shifter'}
 class QueueFPGASettings(W.QWidget):
@@ -56,6 +56,7 @@ class QueueFPGASettings(W.QWidget):
         p=self.parameters;c=p.get('settings',{});exp=self.experiment_name()
         if self.kind=='spam' and set(c)=={'EA','EC'}:return []  # Import one legacy set before editing pins.
         if p.get('kind')=='SpamScanTab':return [(('settings','spam'),c.get('spam',{}),'spam',None)]
+        if p.get('kind')=='RabiScanTab':return [(('settings','rabi'),c.get('rabi',{}),'rabi',None)]
         if p.get('kind')=='DecayScanTab':return [(('settings','decay'),c.get('decay',{}),'decay',None)]
         if exp and exp!='setup':return [(('settings',),c,exp,p.get('mode',p.get('experiment_mode')))]
         # Custom workflows must declare their experiment settings explicitly.
@@ -145,6 +146,7 @@ class QueueFPGASettings(W.QWidget):
             from labremote.experiments.characterization.shared import config, pulse_model as pulse_experiment; from labremote.experiments.characterization.rabi import model as rabi
             groups=[parameters['settings']]
             if parameters.get('kind')=='SpamScanTab':groups=[parameters['settings']['spam']]
+            if parameters.get('kind')=='RabiScanTab':groups=[parameters['settings']['rabi']]
             with scope(profile,experiment):
                 for settings in groups:
                     if experiment=='fluorescence':config.validate_settings(settings)
@@ -152,6 +154,9 @@ class QueueFPGASettings(W.QWidget):
                     else:pulse_experiment.validate(experiment,settings)
                 if parameters.get('kind')=='SpamScanTab':
                     from labremote.experiments.characterization.spam_scan.model import validate
+                    validate(parameters['settings'])
+                if parameters.get('kind')=='RabiScanTab':
+                    from labremote.experiments.characterization.rabi_scan.model import validate
                     validate(parameters['settings'])
         elif experiment=='g2':
             from labremote.experiments.g2.config import validate

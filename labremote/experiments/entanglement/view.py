@@ -24,7 +24,7 @@ class EntanglementView(QtCore.QObject):
         if self.last_submission is not None and self.last_submission[0] is data and self.last_submission[1]==settings:return
         self.last_submission=(data,settings)
         self.pending=(data,settings)
-        if not self.timer.isActive() and self.future is None:self.timer.start()
+        if self.widget.isVisible() and not self.timer.isActive() and self.future is None:self.timer.start()
 
     def eventFilter(self,obj,event):
         if event.type()==QtCore.QEvent.Show and not self.stopped:self.timer.start(0)
@@ -41,9 +41,12 @@ class EntanglementView(QtCore.QObject):
             data,settings=self.active
             try:
                 fits=self.future.result()
-                if self.plot is None or self.plot.config!=settings:
-                    self.plot=EntanglementPlot(self.figure,settings,reuse_artists=True)
-                self.plot.update(data,prepared_fits=fits);self.canvas.draw_idle()
+                # A completed fit may belong to an older update hidden by a
+                # newer batch. Only the latest requested result is displayed.
+                if self.pending is None:
+                    if self.plot is None or self.plot.config!=settings:
+                        self.plot=EntanglementPlot(self.figure,settings,reuse_artists=True)
+                    self.plot.update(data,prepared_fits=fits);self.canvas.draw_idle()
             except Exception as exc:self.on_error('결과 표시 오류: '+str(exc))
             self.future=None;self.active=None
         if self.pending is not None:

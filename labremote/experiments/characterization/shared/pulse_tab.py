@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 from labremote.ui.responsive import FlowLayout
 from labremote.ui.pin_selector import PinSelector
@@ -56,8 +57,8 @@ class PulseExperimentTab(QtWidgets.QWidget):
         self.config_valid=False
         try:self.populate(model.load(kind,chamber));self.config_valid=True
         except Exception as exc:self.status.setText(str(exc))
-        self.timer=ChangeRefresh(self);self.timer.setInterval(500);self.timer.timeout.connect(self.controls);self.timer.start()
-        worker.task_progress.connect(self.progress);self.controls()
+        self.timer=ChangeRefresh(self,tasks=(self.kind.upper(),));self.timer.setInterval(500);self.timer.timeout.connect(self.controls);self.timer.start()
+        self.result_updates=subscribe_results(self,worker,self.progress,self.kind.upper(), chamber=chamber);self.controls()
 
     @property
     def roles(self):return {path[-1]:box for path,box in self.mapping.choices.items()}

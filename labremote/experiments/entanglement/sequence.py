@@ -8,7 +8,7 @@ six state words, then overflow/version metadata. No per-event arrival records.
 import math
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram, reg
 from labremote.devices.fpga.mapping import hd
-from labremote.devices.fpga.auxiliary import set_level
+from labremote.devices.fpga.auxiliary import set_level, window_pin
 
 
 def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.29,
@@ -18,7 +18,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
                    cooling_us=5.0, initialization_us=1.0,
                    decay_lower_a=86, decay_lower_c=86,
                    coincidence_half_window_bins=10, aom_off_us=.30, stopwatch_wait_us=.21,
-                   aux=None, ion_check=None):
+                   aux=None, ion_check=None, aux_off='both'):
     if basis not in ('zz', 'mw_detuned'):
         raise ValueError('basis must be zz or mw_detuned')
     for value in (groups_per_loop, fpga_loops, inner_trials, mirror_wait_repeats):
@@ -215,7 +215,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
     s.set_output_port(hd.counter_control_port,
                       [(hd.PMTFA_counter_enable, 0), (hd.PMTFC_counter_enable, 0)])
     from labremote.experiments.entanglement.ion_guard import emit
-    emit(s, hd, ion_check, aux, waiting_time_for_AOM_off, mirror_wait=wait_for_mirror)
+    emit(s, hd, ion_check, window_pin(aux,aux_off,'detection'), waiting_time_for_AOM_off, mirror_wait=wait_for_mirror)
     s.set_output_port(hd.external_control_port,
                       [(hd.AOMA_out, 1), (hd.AOMC_out, 1),
                        (hd.EOM_7GA1_out, 1), (hd.EOM_7GA2_out, 1),
@@ -321,9 +321,9 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
     s.wait_n_clocks(waiting_time_for_AOM_off, 'Wait for AOM extinction')
     if basis == 'mw_detuned':
         # Keep AUX OFF for the whole EA/EC analysis block, including their gap.
-        set_level(s, aux, 0)
+        set_level(s, window_pin(aux,aux_off,'mw'), 0)
         emit_mw_events(s, hd.external_slow_port, MW_EVENTS)
-        set_level(s, aux, 1)
+        set_level(s, window_pin(aux,aux_off,'mw'), 1)
 
     # Analyze BEFORE the mechanical wait; ZZ skips MW entirely.
     s.set_output_port(hd.external_slow_port,
@@ -334,7 +334,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
     # Both bases read fluorescence with MW gates explicitly OFF.
     s.detect = s.set_output_port(hd.external_slow_port,
                                  [(hd.MW_A_out, 0), (hd.MW_C_out, 0)])
-    set_level(s, aux, 0)
+    set_level(s, window_pin(aux,aux_off,'detection'), 0)
     s.set_output_port(hd.external_control_port, [(hd.AOMA_out, 1), (hd.AOMC_out, 1)])
     s.trigger_out([hd.PMTFA_counter_reset, hd.PMTFC_counter_reset])
     s.nop()
@@ -343,7 +343,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
     s.wait_n_clocks(TIME_DETECT, 'Fluorescence integration (nominal 100 us)')
     s.set_output_port(hd.counter_control_port,
                       [(hd.PMTFA_counter_enable, 0), (hd.PMTFC_counter_enable, 0)])
-    set_level(s, aux, 1)
+    set_level(s, window_pin(aux,aux_off,'detection'), 1)
     s.read_counter(PMTFA_counter_R, hd.PMTFA_counter_result)
     s.read_counter(PMTFC_counter_R, hd.PMTFC_counter_result)
     s.store_word_to_memory(state_add_R, PMTFA_counter_R)
@@ -379,7 +379,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
         s.store_word_to_memory(state_add_R, value_reg)
         s.add(state_add_R, state_add_R, 1)
     # Gate transmission of the stored batch, including the exhausted path.
-    emit(s, hd, ion_check, aux, waiting_time_for_AOM_off, stage='end',
+    emit(s, hd, ion_check, window_pin(aux,aux_off,'detection'), waiting_time_for_AOM_off, stage='end',
          mirror_wait=wait_for_mirror, herald=detect_flag_R)
     s.set_output_port(hd.external_slow_port,
                       [(hd.AOMB_out, 1), (hd.AOMM_out, 1)], 'Cooling after readout')
@@ -423,5 +423,6 @@ def build_program(settings):
     return build_sequence(**{k:c[k] for k in keys},
         ion_check=c['ion_check'],
         aux=c.get('fpga_mapping', {}).get('AUX'),
+        aux_off=c['aux_off'],
         half_pi_ea_us=c['pi_ea_us']/2, half_pi_ec_us=c['pi_ec_us']/2,
         mirror_wait_repeats=round(c['mirror_wait_ms']*2))

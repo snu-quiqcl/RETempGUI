@@ -1,3 +1,4 @@
+from labremote.ui.task_updates import subscribe as subscribe_results
 from labremote.ui.change_refresh import ChangeRefresh
 """Four independent motor/Decay pages, using the existing experiment workspace."""
 from copy import deepcopy
@@ -108,8 +109,8 @@ class DecayScanTab(W.QWidget):
         try:self.populate(model.load(number,worker.name))
         except Exception as exc:self.populate(c);self.status.setText('Settings load: '+str(exc))
         self.view_threshold.setValue(self._decay['DECAY_THRESHOLD'])
-        worker.task_progress.connect(self.progress);worker.task_changed.connect(self.changed)
-        self.timer=ChangeRefresh(self);self.timer.timeout.connect(self.controls);self.timer.start(500)
+        self.result_updates=subscribe_results(self,worker,self.progress,'DECAY_SCAN', scan=number)
+        self.timer=ChangeRefresh(self,tasks=('DECAY_SCAN',), connections=('motors',));self.timer.timeout.connect(self.controls);self.timer.start(500)
         from labremote.ui.experiment_sidebar import install_settings_toggle
         self.settings_toggle=install_settings_toggle(split,scroll)
         self.settings_toggle.setChecked(True)
@@ -215,12 +216,14 @@ class DecayScanTab(W.QWidget):
         if runner.handle is None or state.get('run_id')!=runner.handle.request_id:return
         if self.run_id!=state['run_id'] and 'configuration' in state:
             self.run_id=state['run_id'];self.initialize_result(state['configuration'],state['xs'],state['ys'],state['zs'])
-        if self.data is not None and state.get('point') is not None:
-            p=state['point'];index=tuple(p['index'])
-            self.data['histograms'][index]=p['histogram'];self.data['complete'][index]=True
-            if self.follow.isChecked():self.selected=index
+        if self.data is not None:
+            updates=state.get('_display_points', [state['point']] if state.get('point') is not None else [])
+            for p in updates:
+                index=tuple(p['index'])
+                self.data['histograms'][index]=p['histogram'];self.data['complete'][index]=True
+                if self.follow.isChecked():self.selected=index
         self.progress_bar.setValue(state.get('points',0))
-        self.status.setText(f'{state.get("phase","")} · {state.get("points",0)}/{state.get("total",0)}\n{state.get("folder","")}')
+        self.status.setText(f'{state.get("phase","")} · {state.get("points",0)}/{state.get("total",0)}\n{state.get("folder","")}'+(' · '+state['error'] if state.get('error') else ''))
         self.render();self.controls()
 
     def choose_coordinates(self):
