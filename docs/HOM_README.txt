@@ -38,8 +38,11 @@ Inner trials/group은 inner loop이며, Group-loop repeats/batch는 냉각 그�
 
 화면과 정규화
 -------------
-PMTA/PMTC/Total을 누적 및 최근 batch decay 그래프에 표시합니다. Y축은 log이며 0은 그리지 않습니다.
-하단 왼쪽 축은 각 batch의 PMTA/PMTC/Total 적분 카운트, 오른쪽 축의 점선은 각 카운트/해당 batch SYNC trials (%)입니다.
+HOM과 누적 및 최근 batch decay 그래프는 인접한 bin의 측정값을 직선으로 연결합니다.
+Decay는 로그 축에서 0을 제외하고, 누적 그래프는 양수인 측정값의 범위에 맞춰 Y축을 조절합니다.
+하단 실선은 왼쪽 축의 PMTA/PMTC/Total 적분 카운트이며, 점선은 오른쪽 축의 카운트 / 유효 SYNC 시행 횟수(%)입니다.
+두 축의 눈금은 배치당 설정 시행 횟수에 맞춥니다. 예를 들어 500만 회 설정에서는 5,000 counts와 0.1%가 같은 높이입니다.
+SYNC 누락이 없으면 같은 채널의 두 선이 겹치고, 누락이 있으면 검출값이 양수인 곳에서 점선이 실선보다 위에 표시됩니다.
 누적 및 최근 batch decay에 PMTA/PMTC/Total 각각 A*exp(-(t-t0)/tau)+background fitting을 표시합니다.
 각 채널 lower bin 이후의 피크부터 마지막 bin까지 사용합니다. Total은 두 lower bin 중 큰 값 이후부터 사용합니다.
 fit는 기존 Decay의 count 기반 가중 fitting을 재사용하며 데이터 부족/실패 시 unavailable을 표시합니다.

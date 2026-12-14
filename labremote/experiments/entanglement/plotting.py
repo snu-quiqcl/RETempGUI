@@ -184,7 +184,7 @@ class EntanglementPlot:
             ax.set(title=title+' (dashed: decay fit)',xlabel='PMT - SYNC (ns); dotted: cutoffs',ylabel='Counts / bin (log)')
             self.legend(ax,fontsize=8)
         ax=self.axes[2]; x=(np.arange(240)-120)*1.25; w=self.config['coincidence_half_window_bins']*1.25
-        self.line(ax,'coincidence',x,d['coincidence'],drawstyle='steps-mid',color='#7565b8',label='Received coincidences')
+        self.line(ax,'coincidence',x,d['coincidence'],color='#7565b8',label='Received coincidences')
         if not self.reuse_artists or not self.initialized:ax.axvspan(-w,w,alpha=.12,color='#319270',label='Herald window [lower, upper)')
         self.rescale(ax)
         ax.set(title='Coincidence time differences',xlabel='PMTC - PMTA (ns)',ylabel='Counts / bin'); ax.set_ylim(bottom=0); self.legend(ax,fontsize=8)
