@@ -1,0 +1,411 @@
+"""Offline QWP sequence, FIFO, Queue, Qt and result regression tests."""
+import csv
+import json
+from pathlib import Path
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from checks.test_measurement_aux import APP, PROFILE, m
+from checks.test_continuous_characterization import Controller
+from labremote.configuration import experiment_settings
+from labremote.experiments.qwp_align import config, sequence, analysis, acquisition
+from labremote.runtime.errors import OperationCancelled, AcquisitionTimeout
+
+
+def settings(mode, chamber='EA', **values):
+    with m.scope(PROFILE,'qwp_align'):
+        return config.validate(dict(config.defaults(chamber,mode), **values))
+
+
+def simulate(c, program, pulses, *, trace=True):
+    """Interpret the actual compiled instructions with scripted (delay, photons) per TRIG.
+    None delay = no PMT, 'no_sync' = PMT alone. Start with dirty RAM/registers.
+    """
+    program.program(show=False, target=Mock())
+    h = sequence.hardware(c)
+    regs = [65535]*32
+    memory = [65535]*1024
+    ports = [0]*4
+    rows, events = [], []
+    pc = t = index = 0
+    inputs = {}
+    mw_bit = m.OUTPUTS[c['roles']['MW']][2]
+    while True:
+        if t > 10**11:
+            raise AssertionError('QWP sequence failed to terminate')
+        _, op, a,b,k,imm,target,comment = program.program_list[pc]
+        pc += 1
+        t += 1
+        if op == 'loadi':
+            regs[k] = imm
+        elif op == 'addi':
+            regs[k] = (regs[a]+imm)&65535
+        elif op == 'sub':
+            regs[k] = (regs[a]-regs[b])&65535
+        elif op == 'load_word':
+            regs[k] = memory[regs[a]]
+        elif op == 'store_word':
+            memory[regs[a]] = regs[k]
+        elif op == 'waiti':
+            t += b*256+k+1
+        elif op in ('blti','beqi','blt','beq'):
+            t += 1
+            ref = b*256+k if op.endswith('i') else regs[b]
+            if (regs[a] < ref if op.startswith('blt') else (regs[a]&imm) == (ref&imm)):
+                pc = program.label_dict[target]
+        elif op == 'jump':
+            pc = program.label_dict[target]
+        elif op == 'set':
+            ports[k] = (ports[k]&~target) | (imm&target)
+            if trace:
+                events.append((t,comment,(ports[m.hd.external_slow_port]>>mw_bit)&1,
+                               ports[m.hd.external_control_port],ports[m.hd.counter_control_port]))
+            if comment == 'Optical pulse':
+                dt, count = pulses[index]
+                index += 1
+                flags = 0
+                if dt != 'no_sync':
+                    flags |= 1<<h.SYNC_stopwatch_stopped_TLI
+                if dt is not None:
+                    flags |= 1<<h.PMT1_stopwatch_stopped_TLI
+                inputs = {h.Trigger_level:flags, h.SYNC_stopwatch_result:30,
+                          h.PMT1_stopwatch_result:30+(dt if type(dt) is int else 80)}
+                if c['mode']=='readout':
+                    inputs[getattr(m.hd,c['roles']['READOUT']+'_counter_result')] = count
+        elif op == 'read':
+            regs[k] = inputs[imm]
+        elif op == 'write':
+            rows.append([regs[a],regs[b],regs[k],imm])
+        elif op == 'stop':
+            return rows, events, index
+        elif op not in ('trigger_out','nop'):
+            raise AssertionError(op)
+
+
+class SequenceTests(unittest.TestCase):
+    def setUp(self):
+        ctx = m.scope(PROFILE, 'qwp_align')
+        ctx.__enter__()
+        self.addCleanup(ctx.__exit__, None,None,None)
+
+    def test_block_order_exact_totals_delay_and_edges(self):
+        for block, batch_size in [(1,7),(3,7),(5,3),(0,3),(0,50)]:
+            c = settings('mw_decay', shots=13, block_size=block, batch_trials=batch_size,
+                         T_MW=6789, wo_cooling_number=2, DECAY_THRESHOLD=74)
+            data = analysis.empty(c)
+            levels = []
+            for b in sequence.mw_batches(c):
+                order = [v for _ in range(b.repeats) for v in b.levels for _ in range(b.pulses)]
+                pulses = [(74 if level else 73, 0) for level in order]
+                rows, events, n = simulate(c,sequence.build_program(c,b),pulses)
+                self.assertEqual(n, len(pulses))
+                starts = [(t,level) for t,name,level,*_ in events if name=='MW slot']
+                levels.extend(v for t,v in starts)
+                ends = [t for t,name,*_ in events if name=='End MW slot']
+                self.assertEqual([e-s[0] for e,s in zip(ends,starts)], [6789]*n)
+                self.assertEqual([v for _,name,v,*_ in events if name=='Optical pulse'], [0]*n)
+                init = [t for t,name,*_ in events if name=='Initialization']
+                trig = [t for t,name,*_ in events if name=='Optical pulse']
+                self.assertEqual(len(set(t-i for t,i in zip(trig,init))), 1)
+                analysis.accumulate(data, acquisition.decode(c,b,rows))
+            expected = []
+            for i in range(0,13,block or 13):
+                count = min(13-i,block or 13)
+                expected.extend([1]*count + [0]*count)
+            self.assertEqual(levels, expected)
+            self.assertEqual([data[k]['attempts'] for k in ('on','off')],[13,13])
+            self.assertEqual(analysis.summarize(data,74)['off']['counts'],0)
+            self.assertIsNone(analysis.summarize(data,74)['ratio'])
+            self.assertEqual(analysis.summarize(data,73)['ratio'],1.)
+
+    def test_100000_trials_and_bounded_16_bit_histograms(self):
+        c = settings('mw_decay',batch_trials=65535,block_size=1000)
+        b, = sequence.mw_batches(c)
+        rows,_,n = simulate(c,sequence.build_program(c,b), [(70,0)]*100000,trace=False)
+        d = acquisition.decode(c,b,rows)
+        self.assertEqual(n, 100000)
+        for channel in d['channels'].values():
+            self.assertEqual(channel['histogram'][70],50000)
+            self.assertEqual(channel['valid_sync'],50000)
+        rows[0][3] = 999
+        with self.assertRaises(ValueError):
+            acquisition.decode(c,b,rows)
+        c.update(shots=1000000,block_size=0)
+        self.assertTrue(all(b.trials<=65535 for b in sequence.mw_batches(c)))
+
+    def test_same_trial_readout_and_threshold_boundaries(self):
+        c = settings('readout','EC',DECAY_THRESHOLD=75,goal=3,max_attempts=11)
+        b = sequence.readout_batch(c,0,0)
+        pulses = [(None,8),('no_sync',4),(-1,4),(74,3),(102,2),(75,0),(101,2),(76,1),(78,8)]
+        rows, events, n = simulate(c,sequence.build_program(c,b),pulses)
+        self.assertEqual(n,8)
+        result = acquisition.decode(c,b,rows)
+        self.assertEqual(result['events'],[(6,75,0),(7,101,2),(8,76,1)])
+        self.assertEqual(result['valid_sync'],7)
+        h = sequence.hardware(c)
+        self.assertFalse(any(e[2] for e in events))
+        readouts = [i for i,e in enumerate(events) if e[1]=='Readout']
+        self.assertEqual(len(readouts),3)
+        for i in readouts:
+            previous = next(j for j in range(i-1,-1,-1) if events[j][1]=='Optical pulse')
+            self.assertTrue(all(not (e[3] & 1<<h.AOM_out) for e in events[previous:i]))
+            self.assertEqual(events[i][3] & ((1<<h.EOM_7G1_out)|(1<<h.EOM_7G2_out)|(1<<h.EOM_2G_out)),0)
+            self.assertTrue(events[i][4])
+            self.assertFalse(events[i+1][4])
+        data = analysis.empty(c)
+        self.assertIsNone(analysis.summarize(data,2)['p1'])
+        analysis.accumulate(data,result)
+        self.assertEqual(analysis.summarize(data,2)['p1'],1/3)
+        self.assertEqual(analysis.summarize(data,1)['p1'],2/3)
+        for bad in (rows[:-1],rows[::-1], [rows[0],rows[0],*rows[2:]],[[6,74,0,114],*rows[1:]]):
+            with self.assertRaises(ValueError):
+                acquisition.decode(c,b,bad)
+
+    def test_mapping_and_settings(self):
+        for mode in config.MODES:
+            for chamber in ('EA','EC'):
+                c = settings(mode,chamber)
+                self.assertEqual(experiment_settings.unpack(experiment_settings.pack(c)),c)
+                for k,v in [('batch_trials',65536), ('TIME_INIT',4), ('DECAY_THRESHOLD',102),
+                            ('MAX_TIME_DIFFERENCE',103), ('angle_deg',float('nan'))]:
+                    with self.assertRaises(ValueError):
+                        config.validate(dict(c,**{k:v}))
+                for role, duplicate in [('MW','AUX1'),('TRIG','AOM'),('PMT1','SYNC'),('MW','PMT1')]:
+                    routes = dict(c['roles'], **{role:c['roles'][duplicate]})
+                    with self.assertRaises(ValueError):
+                        config.validate(dict(c,roles=routes))
+                if mode=='readout':
+                    c['roles']['READOUT'] = c['roles']['PMT1']
+                    config.validate(c)
+                    c['roles']['READOUT'] = c['roles']['SYNC']
+                    with self.assertRaises(ValueError):
+                        config.validate(c)
+                c = settings(mode,chamber)
+                s = sequence.cleanup_program(c)
+                _,events,_ = simulate(c,s,[])
+                self.assertFalse(events[-1][2])
+                self.assertFalse(events[-1][4])
+                self.assertFalse(events[-1][3] & (1<<sequence.hardware(c).TRIG_out))
+
+    def test_readout_fifo_cap_and_shared_pmt(self):
+        c = settings('readout',goal=503,max_attempts=2000)
+        c['roles']['READOUT'] = c['roles']['PMT1']
+        data = analysis.empty(c)
+        for expected in (500,3):
+            b = sequence.readout_batch(c,data['attempts'],data['readouts'])
+            self.assertEqual(b.event_limit,expected)
+            rows,_,n = simulate(c,sequence.build_program(c,b),[(70,0)]*expected)
+            self.assertEqual(len(rows),expected+1)
+            self.assertEqual(n,expected)
+            analysis.accumulate(data, acquisition.decode(c,b,rows))
+        self.assertEqual(data['readouts'],503)
+        self.assertEqual(analysis.summarize(data,2)['dark'],503)
+
+    def test_inherit_once_without_mutating_other_tabs(self):
+        from labremote.experiments.decay import config as decay
+        from labremote.experiments.characterization.rabi import model as rabi
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
+            operations = Path(folder)
+            fpga = operations/'fpga'/PROFILE.device_id
+            dfile = fpga/'decay'/'EA_171_single.json'
+            rfile = fpga/'characterization'/'rabi_EA.json'
+            d = dict(decay.defaults('EA','171_single'),TIME_INIT=167,DECAY_THRESHOLD=79)
+            r = dict(rabi.defaults('EA'),T_det=7821,N_threshold=4)
+            experiment_settings.save(dfile,d)
+            experiment_settings.save(rfile,r,'rabi')
+            prior = dfile.read_bytes(),rfile.read_bytes()
+            with patch.object(config,'ROOT',operations/'qwp_align'):
+                c = config.load('EA','readout')
+                self.assertEqual((c['TIME_INIT'],c['DECAY_THRESHOLD'],c['T_DET'],c['N_threshold']),
+                                 (167,79,7821,4))
+                experiment_settings.save(config.path('EA','readout'),dict(c,N_threshold=9))
+                self.assertEqual(config.load('EA','readout')['N_threshold'],9)
+                self.assertEqual(config.load('EA','mw_decay')['DECAY_THRESHOLD'],79)
+                self.assertEqual((dfile.read_bytes(),rfile.read_bytes()),prior)
+
+
+
+class PipelineTests(unittest.TestCase):
+    def setUp(self):
+        from labremote.devices.fpga.worker import FPGAWorker
+        from labremote.devices.fpga.adapter import FPGAAdapter
+        from labremote.runtime.parameters import DeviceProxy
+        temp = tempfile.TemporaryDirectory(dir=Path(__file__).parent)
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name).resolve()
+        for p in (patch('labremote.runtime.recording.RunRecord'),
+                  patch('labremote.data_paths.DATA_ROOT',self.path/'data'),
+                  patch.object(m,'load_profile',return_value=PROFILE),
+                  patch.object(config,'ROOT',self.path/'operations'/'qwp_align'),
+                  patch('labremote.ui.mapping_persistence.destination',
+                        side_effect=lambda v:config.path(v.chamber,v.mode))):
+            p.start()
+            self.addCleanup(p.stop)
+        self.worker = FPGAWorker(PROFILE.device_id)
+        self.controller = Controller()
+        self.device = self.controller.device
+        self.device.start_sequencer = self.start
+        self.worker.raw_device = self.worker.cli = raw = FPGAAdapter(self.controller)
+        self.worker._execution_device = ('serial','OFFLINE_QWP')
+        self.worker.ps = DeviceProxy(raw,self.worker._execution_device,'fpga')
+        self.worker.start()
+        self.addCleanup(self.finish)
+        self.pulses = []
+        self.real_build = sequence.build_program
+        builder = patch.object(sequence,'build_program',side_effect=self.build)
+        builder.start()
+        self.addCleanup(builder.stop)
+
+    def finish(self):
+        self.worker.shutdown()
+        self.assertTrue(self.worker.wait(5000))
+        APP.processEvents()
+
+    def build(self,c,b):
+        self.c, self.program = c,self.real_build(c,b)
+        return self.program
+
+    def start(self):
+        self.device.starts += 1
+        rows,_,n = simulate(self.c,self.program,self.pulses)
+        self.pulses = self.pulses[n:]
+        self.device.rows = rows
+
+    def test_offline_ui_queue_and_results(self):
+        from labremote.ui.experiment_workspace import ExperimentWorkspace
+        from labremote.runtime.experiment_jobs import make_job,execute
+        from labremote.runtime.workflow_runner import run_workflow
+        from labremote.ui.queue_fpga import QueueFPGASettings
+        from labremote.ui.queue_experiment_parameters import ExperimentParameters
+        from PyQt5 import QtWidgets as W
+        w = self.worker
+        bindings = {w.name:('fpga',SimpleNamespace(worker=w))}
+        host = W.QWidget()
+        host.family_tabs = {'fpga':{w.name:SimpleNamespace(worker=w)}}
+        host._bindings = lambda:bindings
+        host.queue_tab = SimpleNamespace(still_running=lambda:False)
+        workspace = ExperimentWorkspace(host)
+        self.addCleanup(workspace.shutdown)
+        slots = [v for v in workspace.slots if v.settings_id.startswith('qwp_align/')]
+        self.assertEqual(len(slots),4)
+        for slot in slots:
+            slot.choice.setCurrentIndex(slot.choice.findData(w.name))
+            v = slot.current
+            self.assertIsNotNone(v,slot.info.text())
+            v.fields['angle_deg'].setValue(12.5)
+            v.fields['batch_trials'].setValue(3)
+            if v.mw:
+                v.fields['shots'].setValue(4)
+                v.fields['block_size'].setValue(2)
+                v.fields['T_MW'].setValue(12.34)
+                self.assertEqual(v.value()['T_MW'],1234)
+            else:
+                v.fields['goal'].setValue(3)
+                v.fields['max_attempts'].setValue(7)
+            v.save()
+            self.assertEqual(v.value(),config.load(v.chamber,v.mode,editing=True))
+            job = make_job(v,w,slot.title)
+            self.assertEqual(experiment_settings.plan(experiment_settings.plan(job,encode=True),encode=False),job)
+            combo = W.QComboBox()
+            combo.addItem(w.name,w.name)
+            editor = QueueFPGASettings(job,combo,lambda:bindings)
+            form = ExperimentParameters(job['parameters'])
+            edited = form.parameters(job['parameters'])
+            self.assertEqual(editor.value(edited)[0]['settings'],v.value())
+            if v.mw:
+                self.assertEqual(form.fields['T_MW'].text(),'12.34')
+                form.fields['T_MW'].setText('1.001')
+                with self.assertRaises(ValueError):
+                    form.parameters(job['parameters'])
+            form.deleteLater()
+            self.assertEqual(len(editor.rows),len(v.mapping.choices))
+            self.assertEqual(editor.parameters['settings'],v.value())
+            self.pulses = [(70,i) for i in range(10)] if v.mw else [(None,1),(70,0),(69,3),(71,2),(80,9)]
+            if v.chamber == 'EA':
+                v.start()
+                self.assertIsNotNone(v.own_handle,v.status.text())
+                report = v.own_handle.wait(15)
+            else:
+                report = run_workflow(bindings,execute,fpga_id=w.name,fpga_profiles=job['fpga_profiles'],
+                                      parameters=job['parameters'],run_directory=self.path).value
+            folder = Path(report['folder'])
+            self.assertTrue((folder/'qwp.png').exists())
+            self.assertTrue((folder/'raw_fifo.csv').exists())
+            file = folder/'results.json'
+            result = json.loads(file.read_text(encoding='utf8'))
+            self.assertEqual(result['status'],'completed')
+            self.assertTrue(result['goal_reached'])
+            self.assertEqual(result['completed_batches'],2)
+            self.assertEqual(result['settings']['angle_deg'],12.5)
+            with patch.object(W.QFileDialog,'getOpenFileName',return_value=(str(file),'')):
+                v.open_result()
+            self.assertIn(str(file),v.status.text())
+            v.cut.setValue(71 if v.mw else 3)
+            v.render_plot()
+            if v.mw:
+                self.assertEqual(result['summary']['ratio'],1.)
+                self.assertIn('0 counts',v.summary.text())
+            else:
+                self.assertEqual(result['summary']['p1'],2/3)
+                self.assertIn('33.33%',v.summary.text())
+                with (folder/'events.csv').open() as stream:
+                    self.assertEqual([int(r['pulse_1based']) for r in csv.DictReader(stream)],[2,4,5])
+            editor.deleteLater()
+        self.assertEqual(self.controller.cleanups,8)
+
+    def test_max_attempts_no_false_dark(self):
+        from labremote.api.devices import device_api
+        c = settings('readout',max_attempts=7,batch_trials=3)
+        self.pulses = [(None,0)]*7
+        report = device_api(self.worker).run_qwp_align('EA','readout',settings=c,directory=self.path).wait(15)
+        self.assertEqual(report['outcome'],'limit_reached')
+        self.assertIsNone(report['summary']['p0'])
+        self.assertEqual(report['completed_batches'],3)
+        self.assertEqual(self.device.uploads,2)
+
+    def test_bad_fifo_preserves_checkpoint_and_raw_but_not_invalid_counts(self):
+        from labremote.api.devices import device_api
+        c = settings('readout',max_attempts=6,batch_trials=3)
+        self.pulses = [(70,1)]*6
+        def broken():
+            self.start()
+            if self.device.starts == 2:
+                self.device.rows[-1][3] = 999
+        self.device.start_sequencer = broken
+        handle = device_api(self.worker).run_qwp_align('EA','readout',settings=c,directory=self.path)
+        with self.assertRaises(ValueError):
+            handle.wait(15)
+        file, = self.path.rglob('results.json')
+        saved = json.loads(file.read_text(encoding='utf8'))
+        self.assertEqual(saved['status'],'failed')
+        self.assertEqual(saved['data']['readouts'],3)
+        self.assertIn(',999,',(file.parent/'raw_fifo.csv').read_text(encoding='utf8'))
+        self.assertEqual(self.controller.cleanups,2)
+
+    def test_timeout_and_stop_clean_up(self):
+        with m.scope(PROFILE,'qwp_align'):
+            c = settings('mw_decay', shots=2, batch_trials=1, block_size=1,timeout_s=.1)
+            stop = threading.Event()
+            self.pulses = [(75,1)]*10
+            completed = []
+            def cancel(index,batch,elapsed):
+                completed.append(batch)
+                stop.set()
+            with self.assertRaises(OperationCancelled):
+                acquisition.run(self.controller,c,stop,Mock(),cancel)
+            self.assertEqual(len(completed),1)
+            stop.clear()
+            def hang():
+                self.device.stopped=False
+            self.device.start_sequencer=hang
+            with self.assertRaises(AcquisitionTimeout):
+                acquisition.run(self.controller,c,stop,Mock(),Mock())
+            self.assertTrue(self.device.stopped)
+            self.assertEqual(self.controller.cleanups,4)
+
+
+if __name__=='__main__':
+    unittest.main()

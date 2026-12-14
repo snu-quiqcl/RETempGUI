@@ -22,6 +22,7 @@ def make_job(view,worker,title):
     # Composite pages share one FPGA selection but freeze the active sub-page.
     if type(view).__name__ in ('MicromotionTab','EtcTab'):view=view.currentWidget()
     kind=type(view).__name__
+    if kind=='QWPAlignTab':title=f'QWP {view.chamber} {title}'
     parameters=dict(fpga=worker.name,kind=kind)
     if kind in ('MotorScanTab','DecayScanTab'):
         x,y,c,z=view.request()
@@ -44,6 +45,8 @@ def make_job(view,worker,title):
 def execute(devices):
     p=devices.parameters;api=devices.fpga(p['fpga']);kind=p['kind'];c=p['settings']
     directory=devices.run_directory
+    if kind=='QWPAlignTab':
+        return api.run_qwp_align(p['experiment_chamber'],p['experiment_mode'],settings=c,directory=directory).wait()
     if kind=='TwoRFCompensationPage':
         from labremote.workflow.two_rf_compensation import main
         return main(devices)

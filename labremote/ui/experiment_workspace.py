@@ -222,6 +222,7 @@ class ExperimentWorkspace(ScrollTabs):
         for chamber in ('EA','EC'):
             pages=ScrollTabs();pages.settings_group='decay/'+chamber;decay.addTab(pages,chamber)
             for mode in MODES:self.add_slot(pages,LABELS[mode],lambda w,b,c=chamber,m=mode:DecayExperimentTab(w,c,m,host))
+        qwp=group('QWP Align')
         self.add_slot(self,'HOM',lambda w,b:HOMTab(w,host))
         self.add_slot(self,'g2',lambda w,b:G2Tab(w,host))
         self.add_slot(self,'Entanglement',lambda w,b:EntanglementTab(w,host))
@@ -238,6 +239,13 @@ class ExperimentWorkspace(ScrollTabs):
         else:
             from .workflow_tab import WorkflowTab
             self.add_slot(self,'Workflow',lambda w,b:WorkflowTab(b,host))
+        # Preserve legacy numeric slot identities while displaying QWP next to Decay.
+        from labremote.experiments.qwp_align.tab import QWPAlignTab
+        from labremote.experiments.qwp_align.config import MODES as QWP_MODES
+        for chamber in ('EA','EC'):
+            pages=ScrollTabs();pages.settings_group='qwp_align/'+chamber;qwp.addTab(pages,chamber)
+            for mode,title in QWP_MODES.items():
+                self.add_slot(pages,title,lambda w,b,c=chamber,m=mode:QWPAlignTab(w,c,m,host))
         self.timer=ChangeRefresh(self,kinds=('connected','disconnected','task_changed','waveform_changed'),families=('fpga',));self.timer.setInterval(300);self.timer.timeout.connect(self.refresh);self.timer.start()
 
     def add_slot(self,tabs,title,factory):

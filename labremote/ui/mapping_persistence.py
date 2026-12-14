@@ -16,6 +16,7 @@ def destination(view):
     elif name=='PulseExperimentTab':rel=f'characterization/{view.kind}_{ch}.json'
     elif name=='SpamScanTab':rel=f'characterization/spam_2d_{ch}.json'
     elif name=='DecayExperimentTab':rel=f'decay/{ch}_{view.mode}.json'
+    elif name=='QWPAlignTab':rel=f'qwp_align/{ch}_{view.mode}.json'
     elif name=='DecayScanTab':rel=f'decay_scan/scan_{view.number}.json'
     elif name=='HOMTab':rel='hom/hom.json'
     elif name=='G2Tab':rel='g2/g2.json'

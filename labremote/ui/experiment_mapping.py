@@ -30,7 +30,7 @@ class MappingEditor(W.QGroupBox):
             self.options.addWidget(W.QLabel('검출기'));self.options.addWidget(self.detector_count)
             self.detector_count.currentIndexChanged.connect(self.detectors_changed)
         optional = ([('PMT2',('mapping','pmt_2'))] if experiment=='ion_check' else
-                    [('AUX1',('roles','AUX1')),('AUX2',('roles','AUX2'))] if experiment=='decay' else [])
+                    [('AUX1',('roles','AUX1')),('AUX2',('roles','AUX2'))] if experiment in ('decay','qwp_align') else [])
         if experiment in AUX_EXPERIMENTS:
             optional.append(('AUX',('fpga_mapping' if experiment.startswith('entanglement') else 'roles','AUX')))
         for role,path in optional:

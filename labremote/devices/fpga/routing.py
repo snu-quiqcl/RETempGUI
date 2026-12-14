@@ -47,6 +47,17 @@ def routes(experiment,c,mode=None,*,all_fields=False):
         if all_fields and experiment=='fluorescence':add(('roles','AOM'),'AOM','output','미사용')
         if experiment in ('rabi','ramsey','spam') and (all_fields or get(c,('roles','AUX')) is not None):
             add(('roles','AUX'),'AUX','output','MW·검출 OFF / 냉각 ON',True)
+    elif experiment=='qwp_align':
+        add(('roles','PMT1'),'PMT1','stopwatch','Decay 검출')
+        add(('roles','SYNC'),'SYNC','stopwatch','광펄스 기준')
+        if c.get('mode',mode)=='readout':
+            add(('roles','READOUT'),'READOUT','counter','형광 판독')
+        for role in ('AOM','TRIG','EOM_7G1','EOM_7G2','EOM_2G'):
+            add(('roles',role),role,'fast output','측정·종료 복구')
+        add(('roles','MW'),'MW','slow output','OFF 유지' if c.get('mode',mode)=='readout' else 'Zeeman 준비')
+        for role in ('AUX1','AUX2'):
+            if all_fields or get(c,('roles',role)):
+                add(('roles',role),role,'slow output','시작·종료 출력',True)
     elif experiment=='decay':
         selected=['PMT1','SYNC','AOM','TRIG']
         if all_fields or c.get('mode','').endswith('dual'):selected.insert(1,'PMT2')

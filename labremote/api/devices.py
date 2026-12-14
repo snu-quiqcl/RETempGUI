@@ -641,6 +641,13 @@ class FPGAAPI(DeviceAPI):
 
     def stop_decay(self):return self._stop_task(self.worker.decay_runner)
 
+    def run_qwp_align(self, chamber, mode, *, settings=None, settings_file=None, directory=None):
+        return self._start_task(self.worker.qwp_align_runner, chamber, mode, settings=settings,
+                                settings_file=settings_file, directory=directory, parent=self.group)
+
+    def stop_qwp_align(self):
+        return self._stop_task(self.worker.qwp_align_runner)
+
     def run_decay_scan(self,x_motor,y_motor,settings,*,z_motor=None):
         number=settings.get('scan')
         if type(number) is not int or number not in self.worker.decay_scan_runners:

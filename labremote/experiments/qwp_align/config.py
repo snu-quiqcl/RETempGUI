@@ -1,0 +1,140 @@
+"""Isolated QWP settings. Timings in settings use integer 10 ns clocks."""
+from copy import deepcopy
+import math
+from pathlib import Path
+
+from labremote.configuration.experiment_settings import read
+from labremote.configuration.paths import CONFIG_ROOT
+from labremote.devices.fpga import mapping, routing
+from labremote.experiments.decay import config as decay
+from labremote.experiments.characterization.rabi import model as rabi
+
+MODES = {'mw_decay': 'MW Decay', 'readout': 'Decay Readout'}
+ROOT = CONFIG_ROOT / 'operations' / 'qwp_align'
+BIN_NS = 1.25
+# Each FPGA batch fits in 16-bit counters. Readout uses at most 501 FIFO rows.
+MAX_EVENTS = 500
+TIMES = {**decay.TIME_LABELS, 'T_MW': 'MW pulse (µs)', 'T_DET': 'Detection (µs)'}
+TIMES['TIME_INIT'] = 'Initialization (µs)'
+TIMES['waiting_time_for_AOM_on'] = 'AOM on wait (µs)'
+COMMON = (
+    ('angle_deg', 'QWP 각도 기록 (°)', -360., 360., 0.),
+    ('batch_trials', '배치당 최대 펄스 / 조건', 1, 65535, 10000),
+    ('wo_cooling_number', '냉각 그룹당 펄스', 1, 65535, 10),
+    ('TIME_COOL', 'Cooling', 0, 65535, 500),
+    ('TIME_INIT', 'Initialization', 5, 65535, 100),
+    ('waiting_time_for_AOM_off', 'AOM off', 3, 65535, 100),
+    ('waiting_time_for_AOM_on', 'AOM on', 3, 65535, 100),
+    ('waiting_time_for_stopwatch', 'Stopwatch', 4, 65535, 20),
+    ('MAX_TIME_DIFFERENCE', 'Histogram bins (3의 배수)', 3, 510, 102),
+    ('SIGNAL_THRESHOLD', '수집 시작 (bin)', 0, 509, 70),
+    ('DECAY_THRESHOLD', 'Decay 시작 (bin)', 0, 509, 70),
+    ('timeout_s', '배치 timeout (s)', 0.1, 3600., 120.),
+    ('aux1_start', 'AUX1 시작', 0, 1, 1),
+    ('aux1_end', 'AUX1 종료', 0, 1, 1),
+    ('aux2_start', 'AUX2 시작', 0, 1, 1),
+    ('aux2_end', 'AUX2 종료', 0, 1, 1),
+)
+SPECIFIC = {
+    'mw_decay': (
+        ('shots', '조건별 광펄스 수', 1, 100000000, 50000),
+        ('block_size', '교대 단위 (0 = ON 후 OFF)', 0, 100000000, 1000),
+        ('target_mf', '목표 mF 기록', -1, 1, 1),
+        ('T_MW', 'MW pulse', 7, 65535, 8000),
+    ),
+    'readout': (
+        ('goal', '목표 판독 수', 1, 10000000, 1000),
+        ('max_attempts', '최대 광펄스 수', 1, 1000000000, 2000000),
+        ('T_DET', 'Detection', 1, 65535, 6000),
+        ('N_threshold', 'Bright (counts ≥)', 0, 65535, 2),
+    ),
+}
+
+
+def fields(mode):
+    ordered = COMMON[:1] + SPECIFIC[mode] + COMMON[1:]
+    # Readout never acquires the earlier prompt window.
+    return tuple(f for f in ordered if mode != 'readout' or f[0] != 'SIGNAL_THRESHOLD')
+
+
+def to_clocks(key, us):
+    clocks = us * 100
+    if not math.isfinite(clocks) or not math.isclose(clocks, round(clocks), abs_tol=1e-8, rel_tol=0):
+        raise ValueError(f'{key}: 0.01 µs 단위로 입력하세요.')
+    return round(clocks)
+
+
+def identity(chamber, mode):
+    if chamber not in ('EA', 'EC') or mode not in MODES:
+        raise ValueError('Invalid QWP Align chamber or mode')
+    return dict(schema_version=1, experiment='qwp_align', chamber=chamber, mode=mode)
+
+
+def path(chamber, mode):
+    identity(chamber, mode)
+    return mapping.settings_path(ROOT / f'{chamber}_{mode}.json')
+
+
+def _reference(relative, fallback, experiment):
+    # Only read an existing profile. settings_path would migrate/write another tab.
+    state = mapping.CURRENT.get()
+    if state is None:
+        return fallback
+    profile = state[0]
+    existing = ROOT.parent / 'fpga' / profile.device_id / relative
+    source = read(existing) if existing.exists() else fallback
+    return routing.normalize(source, experiment, profile=profile)
+
+
+def defaults(chamber, mode):
+    c = identity(chamber, mode)
+    d = _reference(f'decay/{chamber}_171_single.json', decay.defaults(chamber, '171_single'), 'decay')
+    r = _reference(f'characterization/rabi_{chamber}.json', rabi.defaults(chamber), 'rabi')
+    for key, _, _, _, default in fields(mode):
+        c[key] = d.get(key, default)
+    roles = d['roles']
+    c['roles'] = {k: roles.get(k) for k in ('PMT1','SYNC','AOM','TRIG','EOM_7G1','EOM_7G2','EOM_2G','AUX1','AUX2')}
+    c['roles']['MW'] = r['roles'].get('MW')
+    if mode == 'readout':
+        c.update(T_DET=r['T_det'], N_threshold=r['N_threshold'], batch_trials=50000)
+        c['roles']['READOUT'] = r['roles'].get('PMT')
+    return c
+
+
+def validate(c, chamber=None, mode=None, *, editing=False):
+    if not isinstance(c, dict):
+        raise ValueError('Expected QWP settings')
+    base = identity(chamber or c.get('chamber'), mode or c.get('mode'))
+    specs = fields(base['mode'])
+    if (any(c.get(k) != v for k, v in base.items()) or
+            set(c) != set(base) | {f[0] for f in specs} | {'roles'}):
+        raise ValueError('QWP 탭과 설정의 종류·챔버·필드가 일치하지 않습니다.')
+    for key, label, lo, hi, default in specs:
+        value = c[key]
+        numeric = type(value) in (float, int) if isinstance(default, float) else type(value) is int
+        if not numeric or not lo <= value <= hi or not math.isfinite(value):
+            raise ValueError(f'{label}: {lo} … {hi}')
+    if c['MAX_TIME_DIFFERENCE'] % 3 or not (c.get('SIGNAL_THRESHOLD',0) <= c['DECAY_THRESHOLD'] < c['MAX_TIME_DIFFERENCE']):
+        raise ValueError('Decay 시작은 수집 범위 안에 있어야 하고 histogram bins는 3의 배수여야 합니다.')
+    roles = c['roles']
+    routes = routing.routes('qwp_align', c, all_fields=True)
+    if not isinstance(roles, dict) or set(roles) != {r.role for r in routes}:
+        raise ValueError('Invalid QWP pin roles')
+    if any(t is not None and not isinstance(t, str) for t in roles.values()):
+        raise ValueError('Invalid FPGA signal nickname')
+    if not editing:
+        routing.validate(c, 'qwp_align')
+        pins = {role: mapping.resolve_signal(token) for role, token in roles.items() if token}
+        # The stopwatch value is latched before the counter reset, so PMT1 may
+        # also count fluorescence. SYNC must never double as a photon channel.
+        if pins.get('READOUT') == pins['PMT1']:
+            del pins['READOUT']
+        if len(set(pins.values())) != len(pins):
+            raise ValueError('QWP 핀 중복입니다. PMT1과 READOUT만 공유할 수 있습니다.')
+    return deepcopy(c)
+
+
+def load(chamber, mode, filename=None, *, editing=False):
+    selected = Path(filename) if filename is not None else path(chamber, mode)
+    c = read(selected) if filename is not None or selected.exists() else defaults(chamber, mode)
+    return validate(c, chamber, mode, editing=editing)

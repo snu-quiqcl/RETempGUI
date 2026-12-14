@@ -8,7 +8,7 @@ from labremote.devices.fpga import routing
 from .experiment_mapping import MappingEditor
 
 KINDS = {'RabiScanTab':'rabi','DecayScanTab':'decay','SpamScanTab':'spam','SecularScanPage':'secular','TwoRFCompensationPage':'micromotion','MotorScanTab':'scan','FluorescenceTab':'fluorescence','RabiTab':'rabi','DecayExperimentTab':'decay',
-         'G2Tab':'g2','HOMTab':'hom','EntanglementTab':'entanglement','EntanglementNoMirrorTab':'entanglement_no_mirror','IonCheckTab':'ion_check',
+         'QWPAlignTab':'qwp_align','G2Tab':'g2','HOMTab':'hom','EntanglementTab':'entanglement','EntanglementNoMirrorTab':'entanglement_no_mirror','IonCheckTab':'ion_check',
          'MicromotionPage':'micromotion','PhaseShifterTab':'phase_shifter','PhaseHoldTab':'phase_shifter','PhaseRabiTab':'phase_shifter','HalfPiRamseyTab':'phase_shifter'}
 class QueueFPGASettings(W.QWidget):
     changed=QtCore.pyqtSignal()
@@ -183,6 +183,10 @@ class QueueFPGASettings(W.QWidget):
         elif parameters.get('kind')=='DecayScanTab':
             from labremote.experiments.decay_scan.model import validate
             with scope(profile,'decay'):validate(parameters['settings'])
+        elif experiment=='qwp_align':
+            from labremote.experiments.qwp_align.config import validate
+            with scope(profile,experiment):
+                validate(parameters['settings'],parameters['experiment_chamber'],parameters['experiment_mode'])
         elif experiment in ('hom','entanglement','entanglement_no_mirror','decay'):
             from importlib import import_module
             model=import_module('labremote.experiments.'+experiment+'.config')
