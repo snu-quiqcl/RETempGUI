@@ -76,7 +76,11 @@ class QWPAlignRunner(WorkflowTask):
                 if mode == 'readout':
                     event_file = stream('events.csv')
                     events = csv.writer(event_file)
-                    events.writerow(['batch','pulse_1based','dt_bin','dt_ns','photons','bright'])
+                    if config.dual_event(c):
+                        events.writerow(['batch','pulse_1based','dt1_bin','dt1_ns','dt2_bin','dt2_ns',
+                                         'readout1','readout2','photons','bright'])
+                    else:
+                        events.writerow(['batch','pulse_1based','dt_bin','dt_ns','photons','bright'])
 
                 def on_raw(index, offset, packet):
                     for i, row in enumerate(packet if isinstance(packet, list) else [packet], offset):
@@ -88,9 +92,14 @@ class QWPAlignRunner(WorkflowTask):
 
                 def on_batch(index, batch, elapsed):
                     if mode == 'readout':
-                        for shot, dt, count in batch['events']:
-                            events.writerow([index, data['attempts']+shot, dt, dt*config.BIN_NS,
-                                             count, int(count >= threshold)])
+                        for event in batch['events']:
+                            shot, dt1, dt2, first, second = analysis.event_parts(event)
+                            count = first + second
+                            row = [index, data['attempts'] + shot, dt1, None if dt1 is None else dt1*config.BIN_NS]
+                            if config.dual_event(c):
+                                row.extend([dt2, None if dt2 is None else dt2*config.BIN_NS,
+                                            first, second if c['readout_pmt_count'] == 2 else None])
+                            events.writerow([*row, count, int(count >= threshold)])
                         event_file.flush()
                     batches.write(json.dumps(dict(batch=index, elapsed_s=elapsed, **batch))+'\n')
                     batches.flush()

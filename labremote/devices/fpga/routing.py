@@ -49,9 +49,13 @@ def routes(experiment,c,mode=None,*,all_fields=False):
             add(('roles','AUX'),'AUX','output','MW·검출 OFF / 냉각 ON',True)
     elif experiment=='qwp_align':
         add(('roles','PMT1'),'PMT1','stopwatch','Decay 검출')
+        if all_fields or c.get('decay_pmt_count',1)==2:
+            add(('roles','PMT2'),'PMT2','stopwatch','Decay 검출')
         add(('roles','SYNC'),'SYNC','stopwatch','광펄스 기준')
         if c.get('mode',mode)=='readout':
             add(('roles','READOUT'),'READOUT','counter','형광 판독')
+            if all_fields or c.get('readout_pmt_count',1)==2:
+                add(('roles','READOUT2'),'READOUT2','counter','형광 판독')
         for role in ('AOM','TRIG','EOM_7G1','EOM_7G2','EOM_2G'):
             add(('roles',role),role,'fast output','측정·종료 복구')
         add(('roles','MW'),'MW','slow output','OFF 유지' if c.get('mode',mode)=='readout' else 'Zeeman 준비')

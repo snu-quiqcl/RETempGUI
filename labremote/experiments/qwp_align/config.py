@@ -12,8 +12,25 @@ from labremote.experiments.characterization.rabi import model as rabi
 MODES = {'mw_decay': 'MW Decay', 'readout': 'Decay Readout'}
 ROOT = CONFIG_ROOT / 'operations' / 'qwp_align'
 BIN_NS = 1.25
-# Each FPGA batch fits in 16-bit counters. Readout uses at most 501 FIFO rows.
 MAX_EVENTS = 500
+MAX_PAIRED_EVENTS = 499  # 2 rows per event plus trailers within 1,000 FIFO rows
+
+
+def dual_event(c):
+    return c.get('decay_pmt_count', 1) == 2 or c.get('readout_pmt_count', 1) == 2
+
+
+def max_events(c):
+    return MAX_PAIRED_EVENTS if dual_event(c) else MAX_EVENTS
+
+
+def detector_options(mode):
+    options = {'decay_pmt_count': 'PMT2'}
+    if mode == 'readout':
+        options['readout_pmt_count'] = 'READOUT2'
+    return options
+
+
 TIMES = {**decay.TIME_LABELS, 'T_MW': 'MW pulse (µs)', 'T_DET': 'Detection (µs)'}
 TIMES['TIME_INIT'] = 'Initialization (µs)'
 TIMES['waiting_time_for_AOM_on'] = 'AOM on wait (µs)'
@@ -46,7 +63,7 @@ SPECIFIC = {
         ('goal', '목표 판독 수', 1, 10000000, 1000),
         ('max_attempts', '최대 광펄스 수', 1, 1000000000, 2000000),
         ('T_DET', 'Detection', 1, 65535, 6000),
-        ('N_threshold', 'Bright (counts ≥)', 0, 65535, 2),
+        ('N_threshold', 'Bright (counts ≥)', 0, 131070, 2),
     ),
 }
 
@@ -98,6 +115,9 @@ def defaults(chamber, mode):
     if mode == 'readout':
         c.update(T_DET=r['T_det'], N_threshold=r['N_threshold'], batch_trials=50000)
         c['roles']['READOUT'] = r['roles'].get('PMT')
+    for key, role in detector_options(mode).items():
+        c[key] = 1
+        c['roles'][role] = None
     return c
 
 
@@ -106,8 +126,19 @@ def validate(c, chamber=None, mode=None, *, editing=False):
         raise ValueError('Expected QWP settings')
     base = identity(chamber or c.get('chamber'), mode or c.get('mode'))
     specs = fields(base['mode'])
+    c = deepcopy(c)
+    options = detector_options(base['mode'])
+    if not isinstance(c.get('roles'), dict):
+        raise ValueError('Invalid QWP pin roles')
+    for key, role in options.items():
+        # Existing single-PMT settings, queued jobs and results lack these fields.
+        count = c.setdefault(key, 1)
+        if type(count) is not int or count not in (1, 2):
+            raise ValueError(f'{key}: PMT 수는 1 또는 2입니다.')
+        if count == 1:
+            c['roles'][role] = None
     if (any(c.get(k) != v for k, v in base.items()) or
-            set(c) != set(base) | {f[0] for f in specs} | {'roles'}):
+            set(c) != set(base) | {f[0] for f in specs} | {'roles'} | set(options)):
         raise ValueError('QWP 탭과 설정의 종류·챔버·필드가 일치하지 않습니다.')
     for key, label, lo, hi, default in specs:
         value = c[key]
@@ -116,22 +147,28 @@ def validate(c, chamber=None, mode=None, *, editing=False):
             raise ValueError(f'{label}: {lo} … {hi}')
     if c['MAX_TIME_DIFFERENCE'] % 3 or not (c.get('SIGNAL_THRESHOLD',0) <= c['DECAY_THRESHOLD'] < c['MAX_TIME_DIFFERENCE']):
         raise ValueError('Decay 시작은 수집 범위 안에 있어야 하고 histogram bins는 3의 배수여야 합니다.')
+    if c['mode'] == 'readout' and c['N_threshold'] > 65535*c['readout_pmt_count']:
+        raise ValueError('형광 판독 PMT 1개의 Bright 기준은 65,535 이하입니다.')
     roles = c['roles']
     routes = routing.routes('qwp_align', c, all_fields=True)
-    if not isinstance(roles, dict) or set(roles) != {r.role for r in routes}:
+    if set(roles) != {r.role for r in routes}:
         raise ValueError('Invalid QWP pin roles')
     if any(t is not None and not isinstance(t, str) for t in roles.values()):
         raise ValueError('Invalid FPGA signal nickname')
     if not editing:
         routing.validate(c, 'qwp_align')
         pins = {role: mapping.resolve_signal(token) for role, token in roles.items() if token}
-        # The stopwatch value is latched before the counter reset, so PMT1 may
-        # also count fluorescence. SYNC must never double as a photon channel.
-        if pins.get('READOUT') == pins['PMT1']:
-            del pins['READOUT']
-        if len(set(pins.values())) != len(pins):
-            raise ValueError('QWP 핀 중복입니다. PMT1과 READOUT만 공유할 수 있습니다.')
-    return deepcopy(c)
+        # Stopwatch times are latched before fluorescence counters are reset.
+        for inactive in (('READOUT','READOUT2'), ('PMT1','PMT2')):
+            active = {}
+            for role, pin in pins.items():
+                if role in inactive:
+                    continue
+                if pin in active:
+                    first = active[pin]
+                    raise ValueError(f'{first}와 {role}에 같은 핀({pin})이 지정됐습니다. 서로 다른 핀을 선택하세요.')
+                active[pin] = role
+    return c
 
 
 def load(chamber, mode, filename=None, *, editing=False):

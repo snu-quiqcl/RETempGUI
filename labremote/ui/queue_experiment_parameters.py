@@ -20,7 +20,7 @@ class ExperimentParameters(W.QWidget):
             from labremote.experiments.qwp_align.config import fields,TIMES
             labels={key:TIMES.get(key,title) for key,title,*_ in fields(parameters['settings']['mode'])}
             self.clock_fields=set(TIMES)
-            excluded.update(('experiment','chamber','mode'))
+            excluded.update(('experiment','chamber','mode','decay_pmt_count','readout_pmt_count'))
         if parameters.get('kind')=='DecayScanTab':
             entries += [('decay.'+key,('decay',key),value) for key,value in parameters['settings']['decay'].items()]
         for key,path,value in entries:

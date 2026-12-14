@@ -23,6 +23,20 @@ class MappingEditor(W.QGroupBox):
         self.options=W.QHBoxLayout();root.addLayout(self.options)
         self.optional={}
         self.auxiliary_panel=None
+        self.qwp_counts={}
+        if experiment=='qwp_align':
+            detectors=W.QFormLayout()
+            root.insertLayout(0,detectors)
+            for key,role,title in [('decay_pmt_count','PMT2','Decay PMT'),
+                                   ('readout_pmt_count','READOUT2','형광 판독 PMT')]:
+                if role=='READOUT2' and (c or {}).get('mode',mode)!='readout':continue
+                box=W.QComboBox()
+                box.addItem('1개',1)
+                box.addItem('2개 · 하나 이상 검출' if role=='PMT2' else '2개 · 동시 판독 및 합산',2)
+                box.setProperty('persistInput',False)
+                self.qwp_counts[key]=(box,('roles',role))
+                detectors.addRow(title,box)
+                box.currentIndexChanged.connect(self.qwp_detectors_changed)
         if experiment in ('rabi','spam'):
             self.detector_count=W.QComboBox()
             self.detector_count.addItem('PMT 1개',1);self.detector_count.addItem('PMT 2개',2)
@@ -68,6 +82,14 @@ class MappingEditor(W.QGroupBox):
         routing.put(c,('roles','PMT2'),self._selectors[('roles','PMT2')].route())
         self.set_settings(c);self.changed.emit()
 
+    def qwp_detectors_changed(self):
+        if self._loading:return
+        c=self.apply(self._settings)
+        for _,path in self.qwp_counts.values():
+            routing.put(c,path,self._selectors[path].route())
+        self.set_settings(c)
+        self.changed.emit()
+
     def option_changed(self,role,enabled):
         if self._loading:return
         c=self.apply(self._settings);path=self.optional[role][1]
@@ -79,6 +101,9 @@ class MappingEditor(W.QGroupBox):
         self._loading=True
         try:
             self._settings=routing.normalize(c,self.experiment,self.mode,self.worker.profile)
+            for key,(box,_) in self.qwp_counts.items():
+                with QtCore.QSignalBlocker(box):
+                    box.setCurrentIndex(box.findData(c.get(key,1)))
             if self.auxiliary_panel is not None:
                 from labremote.devices.fpga.auxiliary import off_mode
                 with QtCore.QSignalBlocker(self.aux_off):self.aux_off.setCurrentIndex(self.aux_off.findData(off_mode(c)))
@@ -122,6 +147,8 @@ class MappingEditor(W.QGroupBox):
                     box.refresh()
                     box.setCurrentText(routing.get(self._settings,spec.path))
                 self.table.item(row,0).setText('PMT1' if self.experiment in ('rabi','spam') and spec.role=='PMT' else spec.role)
+                if self.experiment=='qwp_align' and spec.role=='READOUT':
+                    self.table.item(row,0).setText('READOUT1')
                 if self.experiment=='entanglement' and spec.role in ('PMTFA','PMTFC'):
                     self.table.item(row,0).setText('EA readout PMT' if spec.role=='PMTFA' else 'EC readout PMT')
                 if self.experiment=='entanglement_no_mirror' and spec.role in ('PMTFA','PMTFC'):
@@ -150,6 +177,9 @@ class MappingEditor(W.QGroupBox):
         for spec in routing.routes(self.experiment,self._settings,self.mode,all_fields=True):
             routing.put(result,spec.path,routing.get(self._settings,spec.path))
         for path,box in self.choices.items():routing.put(result,path,box.route())
+        for key,(box,path) in self.qwp_counts.items():
+            result[key]=box.currentData()
+            if result[key]==1:routing.put(result,path,None)
         if self.experiment in ('rabi','spam'):
             result['detector_count']=self.detector_count.currentData()
             # Keep the hidden selector alive, but an inactive PMT is never run.

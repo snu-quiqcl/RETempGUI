@@ -1,22 +1,32 @@
 """QWP live display and saved overview share the same classification."""
 from matplotlib.ticker import MaxNLocator
-from .analysis import summarize
+from .analysis import channel_view, summarize
 from .config import BIN_NS
 
 BLUE, ORANGE = '#2676c6', '#d67a22'
 
 
-def draw(figure, c, data, threshold):
+def draw(figure, c, data, threshold, source=None):
+    data = channel_view(data, source)
     stats = summarize(data, threshold)
     figure.clear()
-    figure.suptitle(f"{c['chamber']}   |   QWP {c['angle_deg']:g}°   |   171 single PMT")
+    inputs = 'Decay PMT1' if c['decay_pmt_count'] == 1 else 'Decay PMT1 or PMT2'
+    if c['mode'] == 'mw_decay':
+        if c['decay_pmt_count'] == 2:
+            inputs = 'Decay ' + (source.upper() if source else 'PMT1 + PMT2 (photons)')
+    else:
+        readout = 'READOUT1 + READOUT2' if c['readout_pmt_count'] == 2 else 'READOUT1'
+        inputs += '   |   ' + (source.upper() if source else readout)
+    figure.suptitle(f"{c['chamber']}   |   QWP {c['angle_deg']:g}°   |   {inputs}")
     if c['mode'] == 'mw_decay':
         ax = figure.add_subplot(111)
         lo, hi = c['SIGNAL_THRESHOLD'], c['MAX_TIME_DIFFERENCE']
         edges = [k*BIN_NS for k in range(lo, hi+1)]
         for name, color, ls in [('on', BLUE, '-'), ('off', ORANGE, '--')]:
+            s = stats[name]
+            total = f"{s['photons']:,} photons / {s['counts']:,} hits" if 'both' in s else f"{s['counts']:,} counts"
             ax.stairs(data[name]['histogram'][lo:], edges, baseline=None, color=color,
-                      lw=1.8, linestyle=ls, label=f"MW {name.upper()}   {stats[name]['counts']:,} counts")
+                      lw=1.8, linestyle=ls, label=f"MW {name.upper()}   {total}")
         if threshold > lo:
             ax.axvspan(lo*BIN_NS, threshold*BIN_NS, color='0.55', alpha=.18)
         ax.axvline(threshold*BIN_NS, ls=':', color='0.3', label=f'Decay ≥ {threshold*BIN_NS:g} ns')

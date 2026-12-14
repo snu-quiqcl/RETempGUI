@@ -55,7 +55,7 @@ class QWPAlignTab(W.QWidget):
         form.setFieldGrowthPolicy(W.QFormLayout.AllNonFixedFieldsGrow)
         self.mapping = MappingEditor(worker, 'qwp_align', mode=mode, parent=self)
         self.options.addTab(self.mapping, 'FPGA 핀 매핑')
-        sections = {'angle_deg': 'QWP Align · 171 single', 'wo_cooling_number': 'Cooling / Initialization',
+        sections = {'angle_deg': 'QWP Align · 171', 'wo_cooling_number': 'Cooling / Initialization',
                     'waiting_time_for_stopwatch': 'Decay window · 1.25 ns/bin', 'aux1_start': '선택한 AUX 출력'}
         for key, title, low, high, default in config.fields(mode):
             if key in sections:
@@ -129,6 +129,15 @@ class QWPAlignTab(W.QWidget):
         right.addWidget(plot_scroll, 1)
         line = W.QHBoxLayout()
         right.addLayout(line)
+        self.source = W.QComboBox()
+        self.source.setProperty('persistInput', False)
+        self.source.addItem('두 PMT · 전체' if self.mw else '형광 합산', None)
+        for key in (('pmt1','pmt2') if self.mw else ('readout1','readout2')):
+            self.source.addItem(key.upper(), key)
+        self.source.setToolTip('현재 그래프와 통계에 적용합니다. 원본과 실행 설정은 유지됩니다.')
+        self.source.hide()
+        self.source.currentIndexChanged.connect(self.redraw)
+        line.addWidget(self.source)
         line.addWidget(W.QLabel('분석 · Decay 시작 bin' if self.mw else '분석 · Bright ≥'))
         self.slider = W.QSlider(QtCore.Qt.Horizontal)
         self.cut = W.QSpinBox()
@@ -159,6 +168,8 @@ class QWPAlignTab(W.QWidget):
     def populate(self, c):
         for key, field in self.fields.items():
             with QtCore.QSignalBlocker(field):
+                if key == 'N_threshold':
+                    field.setMaximum(65535*c['readout_pmt_count'])
                 field.setValue(c[key]/100 if key in config.TIMES else c[key])
         self.mapping.set_settings(c)
         self.update_plan()
@@ -179,7 +190,15 @@ class QWPAlignTab(W.QWidget):
             text = f"ON / OFF 각 {get('shots'):,}회 · 총 {get('shots')*2:,}회 · {order}"
         else:
             text = f"목표 {get('goal'):,}회 · 최대 {get('max_attempts'):,}회 시도"
-        self.plan.setText(f"{self.chamber} · {text}\nDecay   {get('DECAY_THRESHOLD')*config.BIN_NS:g} ≤ PMT - SYNC"
+        counts = self.mapping.qwp_counts
+        detectors = 'Decay PMT 1개'
+        if counts['decay_pmt_count'][0].currentData() == 2:
+            detectors = 'Decay PMT 2개 · 동시 검출도 1회 집계'
+        if not self.mw:
+            n = counts['readout_pmt_count'][0].currentData()
+            self.fields['N_threshold'].setMaximum(65535*n)
+            detectors += ' / 형광 PMT 2개 합산' if n == 2 else ' / 형광 PMT 1개'
+        self.plan.setText(f"{self.chamber} · {text}\n{detectors}   ·   {get('DECAY_THRESHOLD')*config.BIN_NS:g} ≤ PMT - SYNC"
                           f" < {get('MAX_TIME_DIFFERENCE')*config.BIN_NS:g} ns")
 
     def value(self):
@@ -269,7 +288,11 @@ class QWPAlignTab(W.QWidget):
         if run_id != self.run_id:
             self.run_id = run_id
             key = analysis.threshold_key(c)
-            low, high = ((c['SIGNAL_THRESHOLD'], c['MAX_TIME_DIFFERENCE']-1) if self.mw else (0,65535))
+            with QtCore.QSignalBlocker(self.source):
+                self.source.setCurrentIndex(0)
+                self.source.setVisible(c['decay_pmt_count' if self.mw else 'readout_pmt_count'] == 2)
+            low, high = ((c['SIGNAL_THRESHOLD'], c['MAX_TIME_DIFFERENCE']-1) if self.mw
+                         else (0,65535*c['readout_pmt_count']))
             for widget in (self.slider, self.cut):
                 with QtCore.QSignalBlocker(widget):
                     widget.setRange(low, high)
@@ -286,13 +309,13 @@ class QWPAlignTab(W.QWidget):
         if not self.display:
             return
         c, data = self.display
+        data = analysis.channel_view(data, self.source.currentData())
         cut = self.cut.value()
         self.summary.setText(analysis.summary_text(data, analysis.summarize(data, cut)))
-        if not self.mw:
-            upper = min(65535, max(12, max(map(int, data['histogram']), default=0)+2,
-                                   c['N_threshold'], cut))
-            self.slider.setMaximum(upper)
         with QtCore.QSignalBlocker(self.slider):
+            if not self.mw:
+                peak = max(map(int, data['histogram']), default=0)
+                self.slider.setMaximum(min(self.cut.maximum(), max(12, peak+2, c['N_threshold'], cut)))
             self.slider.setValue(cut)
         self.cut_note.setText((f'{cut*config.BIN_NS:g} ns · ' if self.mw else '') +
                               f"원 설정 {c[analysis.threshold_key(c)]}")
@@ -301,7 +324,7 @@ class QWPAlignTab(W.QWidget):
 
     def render_plot(self):
         if self.display:
-            plotting.draw(self.figure, *self.display, self.cut.value())
+            plotting.draw(self.figure, *self.display, self.cut.value(), self.source.currentData())
             self.canvas.draw_idle()
 
     def open_result(self):

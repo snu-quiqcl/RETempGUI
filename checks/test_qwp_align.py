@@ -20,6 +20,17 @@ def settings(mode, chamber='EA', **values):
         return config.validate(dict(config.defaults(chamber,mode), **values))
 
 
+def two_pmts(mode, *, decay=2, readout=2, **values):
+    with m.scope(PROFILE,'qwp_align'):
+        c = settings(mode, **values)
+        c['decay_pmt_count'] = decay
+        c['roles']['PMT2'] = m.signal_token(m.DEFAULT_ROLES['PMTC']) if decay == 2 else None
+        if mode == 'readout':
+            c['readout_pmt_count'] = readout
+            c['roles']['READOUT2'] = m.signal_token(m.DEFAULT_ROLES['PMTFC']) if readout == 2 else None
+        return config.validate(c)
+
+
 def simulate(c, program, pulses, *, trace=True):
     """Interpret the actual compiled instructions with scripted (delay, photons) per TRIG.
     None delay = no PMT, 'no_sync' = PMT alone. Start with dirty RAM/registers.
@@ -45,6 +56,8 @@ def simulate(c, program, pulses, *, trace=True):
             regs[k] = (regs[a]+imm)&65535
         elif op == 'sub':
             regs[k] = (regs[a]-regs[b])&65535
+        elif op == 'subi':
+            regs[k] = (regs[a]-imm)&65535
         elif op == 'load_word':
             regs[k] = memory[regs[a]]
         elif op == 'store_word':
@@ -66,6 +79,8 @@ def simulate(c, program, pulses, *, trace=True):
             if comment == 'Optical pulse':
                 dt, count = pulses[index]
                 index += 1
+                dt, dt2 = dt if isinstance(dt, tuple) else (dt, None)
+                count, count2 = count if isinstance(count, tuple) else (count, 0)
                 flags = 0
                 if dt != 'no_sync':
                     flags |= 1<<h.SYNC_stopwatch_stopped_TLI
@@ -73,8 +88,14 @@ def simulate(c, program, pulses, *, trace=True):
                     flags |= 1<<h.PMT1_stopwatch_stopped_TLI
                 inputs = {h.Trigger_level:flags, h.SYNC_stopwatch_result:30,
                           h.PMT1_stopwatch_result:30+(dt if type(dt) is int else 80)}
+                if c['decay_pmt_count'] == 2:
+                    if dt2 is not None:
+                        inputs[h.Trigger_level] |= 1<<h.PMT2_stopwatch_stopped_TLI
+                    inputs[h.PMT2_stopwatch_result] = 30+(dt2 or 0)
                 if c['mode']=='readout':
                     inputs[getattr(m.hd,c['roles']['READOUT']+'_counter_result')] = count
+                    if c['readout_pmt_count'] == 2:
+                        inputs[getattr(m.hd,c['roles']['READOUT2']+'_counter_result')] = count2
         elif op == 'read':
             regs[k] = inputs[imm]
         elif op == 'write':
@@ -90,6 +111,125 @@ class SequenceTests(unittest.TestCase):
         ctx = m.scope(PROFILE, 'qwp_align')
         ctx.__enter__()
         self.addCleanup(ctx.__exit__, None,None,None)
+
+    def test_dual_mw_counts_and_reanalysis(self):
+        for block, limit in ((2,8),(4,3),(0,8)):
+            c = two_pmts('mw_decay', shots=8, block_size=block, batch_trials=limit)
+            data = analysis.empty(c)
+            delays = [(70,80), (90,85), (None,71), (74,None), (69,100), (102,-1), ('no_sync',79), (95,95)]
+            pos = [0,0]
+            for batch in sequence.mw_batches(c):
+                pulses = []
+                for _ in range(batch.repeats):
+                    for level in batch.levels:
+                        for _ in range(batch.pulses):
+                            pulses.append((delays[pos[level]] if level else (76,None), 0))
+                            pos[level] += 1
+                rows,_,_ = simulate(c,sequence.build_program(c,batch),pulses)
+                decoded = acquisition.decode(c,batch,rows)
+                analysis.accumulate(data,decoded)
+                rows[0][2] = 42
+                with self.assertRaises(ValueError):
+                    acquisition.decode(c,batch,rows)
+            analysis.validate_result(c,data)
+            self.assertEqual(data['on']['valid_sync'],7)
+            self.assertEqual(data['on']['histogram'][95],2)
+            self.assertEqual(analysis.summarize(data,70)['on'],
+                             dict(counts=6,rate=.75,pmt1=4,pmt2=5,both=3,photons=9))
+            for cut in range(70,102):
+                expected = sum(a != 'no_sync' and any(t is not None and cut<=t<102 for t in (a,b))
+                               for a,b in delays)
+                stats = analysis.summarize(data,cut)
+                self.assertEqual(stats['on']['counts'],expected)
+                self.assertEqual(stats['off']['counts'],8 if cut<=76 else 0)
+            self.assertEqual(analysis.summarize(analysis.channel_view(data,'pmt2'),70)['on']['counts'],5)
+
+    def test_independent_pmt_counts_and_simultaneous_readout(self):
+        for decay,readout in ((1,2),(2,1),(2,2)):
+            c = two_pmts('readout', decay=decay, readout=readout, goal=3, max_attempts=6)
+            batch = sequence.readout_batch(c,0,0)
+            pulses = [((69,102), (7,9)), (('no_sync',70), (3,4)), ((70,None), (0,0)),
+                      ((-1,80), (0,2)), ((80,95), (1,1)), ((101,None), (65535,65535))]
+            program = sequence.build_program(c,batch)
+            rows, events, n = simulate(c,program,pulses)
+            h = sequence.hardware(c)
+            watches = ['SYNC','PMT1'] + (['PMT2'] if decay == 2 else [])
+            masks = [sum(1 << getattr(h, role+'_stopwatch_'+action) for role in watches)
+                     for action in ('reset','start')]
+            masks.append(sum(1 << bit for bit in sequence.counter_bits(c,'reset')))
+            self.assertEqual([op[5] for op in program.program_list if op[1]=='trigger_out'],masks)
+            self.assertEqual(n, 5 if decay == 2 else 6)
+            self.assertEqual(len(rows),7)
+            counters = sum(1<<bit for bit in sequence.counter_bits(c,'enable'))
+            self.assertEqual([e[4] for e in events if e[1]=='Readout'],[counters]*3)
+            self.assertFalse(events[-1][4])
+            decoded = acquisition.decode(c,batch,rows)
+            self.assertEqual(decoded['valid_sync'],n-1)
+            data = analysis.empty(c)
+            analysis.accumulate(data,decoded)
+            analysis.validate_result(c,data)
+            stats = analysis.summarize(data,2)
+            self.assertEqual(stats['p1'],2/3 if readout==2 else 0)
+            if decay == 2:
+                self.assertEqual(data['heralds'],dict(pmt1_only=1,pmt2_only=1,both=1))
+                self.assertEqual(decoded['events'][1][1:3],(None,80))
+            else:
+                self.assertEqual(data['histogram']['131070'],1)
+            if readout == 2:
+                self.assertEqual(stats['per_channel']['readout2']['p1'],1/3)
+                self.assertEqual(sum(data['readout1'].values()),3)
+                with self.assertRaises(ValueError):
+                    analysis.validate_result(c,dict(data,readout2={'0':3}))
+            for bad in (rows[:-2]+rows[-1:], [rows[0],rows[3],*rows[2:]],
+                        [[3,65535,65535,116],*rows[1:]], [rows[0],[3,1,2,114],*rows[2:]]):
+                with self.assertRaises(ValueError):
+                    acquisition.decode(c,batch,bad)
+
+    def test_dual_limits_mapping_and_legacy_settings(self):
+        for mode in config.MODES:
+            old = settings(mode)
+            for key, role in config.detector_options(mode).items():
+                del old[key], old['roles'][role]
+            self.assertEqual(config.validate(old), settings(mode))
+            c = two_pmts(mode)
+            self.assertEqual(experiment_settings.unpack(experiment_settings.pack(c)),c)
+            for key in config.detector_options(mode):
+                with self.assertRaises(ValueError):
+                    config.validate(dict(c,**{key:True}))
+            for key, role in config.detector_options(mode).items():
+                for pin in (None,c['roles']['SYNC'],c['roles']['PMT1' if role=='PMT2' else 'READOUT']):
+                    with self.assertRaises(ValueError):
+                        config.validate(dict(c,roles=dict(c['roles'],**{role:pin})))
+        c['roles'].update(READOUT=c['roles']['PMT2'], READOUT2=c['roles']['PMT1'])
+        config.validate(c)
+        b = sequence.readout_batch(c,0,0)
+        self.assertEqual(b.event_limit,499)
+        rows,_,n = simulate(c,sequence.build_program(c,b), [((70,80),(3,5))]*499)
+        self.assertEqual((n,len(rows)),(499,999))
+        self.assertEqual(acquisition.decode(c,b,rows)['events'][-1],(499,70,80,3,5))
+        c = two_pmts('mw_decay', shots=1, MAX_TIME_DIFFERENCE=240)
+        b, = sequence.mw_batches(c)
+        rows,_,_ = simulate(c,sequence.build_program(c,b), [((239,239),0)]*2)
+        self.assertEqual(acquisition.decode(c,b,rows)['channels']['off']['both_min'][239],1)
+
+    def test_wide_mw_window_preserves_blocks_and_counts(self):
+        for block in (1, 1000):
+            c = two_pmts('mw_decay',shots=1000,block_size=block,MAX_TIME_DIFFERENCE=510)
+            data = analysis.empty(c)
+            for b in sequence.mw_batches(c):
+                self.assertLessEqual(b.trials,499)
+                pulses = [((509,80) if level else (None,81),0)
+                          for _ in range(b.repeats) for level in b.levels for _ in range(b.pulses)]
+                rows,_,_ = simulate(c,sequence.build_program(c,b),pulses,trace=False)
+                self.assertLessEqual(len(rows),1000)
+                analysis.accumulate(data,acquisition.decode(c,b,rows))
+                with self.assertRaises(ValueError):
+                    acquisition.decode(c,b,rows[1:])
+            analysis.validate_result(c,data)
+            self.assertEqual(analysis.summarize(data,80)['on']['both'],1000)
+            self.assertEqual(analysis.summarize(data,81)['ratio'],1.)
+            self.assertEqual(analysis.summarize(data,509)['on']['counts'],1000)
+            self.assertEqual(analysis.summarize(data,509)['off']['counts'],0)
 
     def test_block_order_exact_totals_delay_and_edges(self):
         for block, batch_size in [(1,7),(3,7),(5,3),(0,3),(0,50)]:
@@ -275,6 +415,12 @@ class PipelineTests(unittest.TestCase):
         self.device.rows = rows
 
     def test_offline_ui_queue_and_results(self):
+        self.check_workspace(dual=False)
+
+    def test_dual_ui_queue_and_results(self):
+        self.check_workspace(dual=True)
+
+    def check_workspace(self, dual):
         from labremote.ui.experiment_workspace import ExperimentWorkspace
         from labremote.runtime.experiment_jobs import make_job,execute
         from labremote.runtime.workflow_runner import run_workflow
@@ -295,6 +441,26 @@ class PipelineTests(unittest.TestCase):
             slot.choice.setCurrentIndex(slot.choice.findData(w.name))
             v = slot.current
             self.assertIsNotNone(v,slot.info.text())
+            if dual:
+                self.assertEqual(set(v.mapping.qwp_counts),set(config.detector_options(v.mode)))
+                for key,(box,path) in v.mapping.qwp_counts.items():
+                    self.assertNotIn(path, v.mapping.choices)
+                    box.setCurrentIndex(box.findData(2))
+                    selector = v.mapping.choices[path]
+                    primary, second = ('PMT1','PMTC') if path[-1]=='PMT2' else ('READOUT','PMTFC')
+                    if v.mapping.choices[('roles',primary)].currentData()==m.DEFAULT_ROLES[second]:
+                        second = second.replace('C','A')
+                    pin = m.DEFAULT_ROLES[second]
+                    selector.setCurrentIndex(selector.findData(pin))
+                    box.setCurrentIndex(0)
+                    self.assertNotIn(path, v.mapping.choices)
+                    self.assertIsNone(v.value()['roles'][path[-1]])
+                    box.setCurrentIndex(1)
+                    self.assertEqual(v.mapping.choices[path].currentData(),pin)
+                    self.assertEqual(v.value()[key],2)
+                self.assertIn('Decay PMT 2개',v.plan.text())
+                if not v.mw:
+                    self.assertEqual(v.fields['N_threshold'].maximum(),131070)
             v.fields['angle_deg'].setValue(12.5)
             v.fields['batch_trials'].setValue(3)
             if v.mw:
@@ -313,8 +479,17 @@ class PipelineTests(unittest.TestCase):
             combo.addItem(w.name,w.name)
             editor = QueueFPGASettings(job,combo,lambda:bindings)
             form = ExperimentParameters(job['parameters'])
+            self.assertFalse(set(form.fields) & set(config.detector_options(v.mode)))
             edited = form.parameters(job['parameters'])
             self.assertEqual(editor.value(edited)[0]['settings'],v.value())
+            if dual:
+                for key, (box,path) in editor.editors[0][1].qwp_counts.items():
+                    box.setCurrentIndex(0)
+                    one = editor.value(edited)[0]['settings']
+                    self.assertEqual(one[key],1)
+                    self.assertIsNone(one['roles'][path[-1]])
+                    box.setCurrentIndex(1)
+                self.assertEqual(editor.value(edited)[0]['settings'],v.value())
             if v.mw:
                 self.assertEqual(form.fields['T_MW'].text(),'12.34')
                 form.fields['T_MW'].setText('1.001')
@@ -324,6 +499,9 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(len(editor.rows),len(v.mapping.choices))
             self.assertEqual(editor.parameters['settings'],v.value())
             self.pulses = [(70,i) for i in range(10)] if v.mw else [(None,1),(70,0),(69,3),(71,2),(80,9)]
+            if dual:
+                self.pulses = ([((70,70),0)]*8 if v.mw else
+                               [(None,1),((70,None),(0,0)),(69,3),((None,71),(1,1)),((80,79),(0,9))])
             if v.chamber == 'EA':
                 v.start()
                 self.assertIsNotNone(v.own_handle,v.status.text())
@@ -345,14 +523,30 @@ class PipelineTests(unittest.TestCase):
             self.assertIn(str(file),v.status.text())
             v.cut.setValue(71 if v.mw else 3)
             v.render_plot()
+            self.assertEqual(v.source.isHidden(),not dual)
+            if dual:
+                v.source.setCurrentIndex(2)
+                v.render_plot()
+                self.assertIn('PMT2' if v.mw else 'READOUT2',v.figure._suptitle.get_text())
+                v.source.setCurrentIndex(0)
             if v.mw:
                 self.assertEqual(result['summary']['ratio'],1.)
-                self.assertIn('0 counts',v.summary.text())
+                self.assertIn('0 hits' if dual else '0 counts',v.summary.text())
+                if dual:
+                    self.assertEqual(result['summary']['on']['both'],4)
+                    self.assertEqual(result['summary']['on']['photons'],8)
             else:
                 self.assertEqual(result['summary']['p1'],2/3)
                 self.assertIn('33.33%',v.summary.text())
                 with (folder/'events.csv').open() as stream:
-                    self.assertEqual([int(r['pulse_1based']) for r in csv.DictReader(stream)],[2,4,5])
+                    events = list(csv.DictReader(stream))
+                    self.assertEqual([int(r['pulse_1based']) for r in events],[2,4,5])
+                    if dual:
+                        self.assertEqual(result['summary']['per_channel']['readout2']['p1'],1/3)
+                        self.assertEqual([r['dt1_bin'] for r in events],['70','','80'])
+                        self.assertEqual([r['dt2_bin'] for r in events],['','71','79'])
+                        self.assertEqual([r['readout2'] for r in events],['0','1','9'])
+                        self.assertEqual([r['photons'] for r in events],['0','2','9'])
             editor.deleteLater()
         self.assertEqual(self.controller.cleanups,8)
 

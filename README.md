@@ -241,7 +241,7 @@ CCD 밝기 조절과 flipper 위치 별명·이미지는 [표시 설정 안내](
 - [실험 조건 라이브러리·주파수별 Rabi workflow·원시 데이터 저장과 외부 분석](docs/EXPERIMENT_ARCHIVE_KO.md)
 
 - [Decay: EA/EC · 171/174 · 단일/Interferometer, 핀 매핑과 저장](docs/DECAY_KO.md)
-- [QWP Align · EA/EC 171 MW ON/OFF 비교와 Decay 후 조건부 형광 판독](docs/QWP_ALIGN_KO.md)
+- [QWP Align · EA/EC 171 MW ON/OFF 비교와 Decay 후 조건부 형광 판독 · 단계별 PMT 1~2개](docs/QWP_ALIGN_KO.md)
 
 ## Workflow Queue
 

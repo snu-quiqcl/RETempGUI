@@ -2,11 +2,32 @@
 from math import sqrt
 
 
+def mw_arrays(c):
+    return ('histogram', 'pmt1', 'pmt2', 'both_min') if c['decay_pmt_count'] == 2 else ('histogram',)
+
+
 def empty(c):
     if c['mode'] == 'mw_decay':
-        return {name: dict(attempts=0, valid_sync=0, histogram=[0]*c['MAX_TIME_DIFFERENCE'])
+        return {name: dict(attempts=0, valid_sync=0, **{k:[0]*c['MAX_TIME_DIFFERENCE'] for k in mw_arrays(c)})
                 for name in ('on', 'off')}
-    return dict(attempts=0, valid_sync=0, readouts=0, histogram={})
+    data = dict(attempts=0, valid_sync=0, readouts=0, histogram={})
+    if c['decay_pmt_count'] == 2:
+        data['heralds'] = dict(pmt1_only=0, pmt2_only=0, both=0)
+    if c['readout_pmt_count'] == 2:
+        data.update(readout1={}, readout2={})
+    return data
+
+
+def event_parts(event):
+    if len(event) == 3:
+        shot, dt, photons = event
+        return shot, dt, None, photons, 0
+    return event
+
+
+def _increment(histogram, count):
+    key = str(count)
+    histogram[key] = histogram.get(key, 0) + 1
 
 
 def accumulate(data, batch):
@@ -15,15 +36,33 @@ def accumulate(data, batch):
             result = data[name]
             result['attempts'] += channel['attempts']
             result['valid_sync'] += channel['valid_sync']
-            for i, count in enumerate(channel['histogram']):
-                result['histogram'][i] += count
+            for key in ('histogram', 'pmt1', 'pmt2', 'both_min'):
+                if key in result:
+                    for i, count in enumerate(channel[key]):
+                        result[key][i] += count
     else:
         data['attempts'] += batch['attempts']
         data['valid_sync'] += batch['valid_sync']
         data['readouts'] += len(batch['events'])
-        for _, _, count in batch['events']:
-            key = str(count)
-            data['histogram'][key] = data['histogram'].get(key, 0) + 1
+        for event in batch['events']:
+            _, dt1, dt2, first, second = event_parts(event)
+            if 'heralds' in data:
+                source = 'pmt1_only' if dt2 is None else 'pmt2_only' if dt1 is None else 'both'
+                data['heralds'][source] += 1
+            if 'readout1' in data:
+                _increment(data['readout1'], first)
+                _increment(data['readout2'], second)
+            _increment(data['histogram'], first + second)
+
+
+def channel_view(data, source):
+    """Select a histogram for live/offline analysis without altering the snapshot."""
+    if not source:
+        return data
+    if 'on' in data:
+        return {name: dict(attempts=row['attempts'], valid_sync=row['valid_sync'], histogram=row[source])
+                for name,row in data.items()}
+    return {**{k:v for k,v in data.items() if k not in ('readout1','readout2')}, 'histogram':data[source]}
 
 
 def summarize(data, threshold):
@@ -32,7 +71,12 @@ def summarize(data, threshold):
         for name in ('on', 'off'):
             row = data[name]
             counts = sum(row['histogram'][threshold:])
-            result[name] = dict(counts=counts, rate=counts/row['attempts'] if row['attempts'] else None)
+            s = result[name] = {}
+            if 'both_min' in row:
+                s.update(pmt1=sum(row['pmt1'][threshold:]), pmt2=sum(row['pmt2'][threshold:]),
+                         both=sum(row['both_min'][threshold:]), photons=counts)
+                counts -= s['both']
+            s.update(counts=counts, rate=counts/row['attempts'] if row['attempts'] else None)
         a, b = result['on']['rate'], result['off']['rate']
         result['ratio'] = a/b if a is not None and b else None
         result['difference'] = a-b if a is not None and b is not None else None
@@ -44,6 +88,9 @@ def summarize(data, threshold):
         raise ValueError('Readout histogram does not match the number of events')
     result = dict(bright_threshold=threshold, dark=n-bright, bright=bright, p0=None, p1=None,
                   delta_from_half=None, wilson95=None)
+    if 'readout1' in data:
+        result['per_channel'] = {key:summarize(channel_view(data,key), threshold)
+                                 for key in ('readout1','readout2')}
     if n:
         p = bright/n
         z = 1.95996398454
@@ -59,6 +106,28 @@ def threshold_key(c):
     return 'DECAY_THRESHOLD' if c['mode'] == 'mw_decay' else 'N_threshold'
 
 
+def validate_mw_histogram(c, row):
+    for key in mw_arrays(c):
+        values = row.get(key)
+        if (not isinstance(values, list) or len(values) != c['MAX_TIME_DIFFERENCE'] or
+                any(type(n) is not int or n < 0 for n in values) or any(values[:c['SIGNAL_THRESHOLD']])):
+            raise ValueError('Invalid MW histogram')
+    if c['decay_pmt_count'] == 1:
+        if 'both_min' in row or sum(row['histogram']) > row['valid_sync']:
+            raise ValueError('Inconsistent MW totals')
+        return
+    # At every possible cut, both <= either channel and union <= valid SYNC.
+    first = second = both = 0
+    for i in reversed(range(c['SIGNAL_THRESHOLD'], c['MAX_TIME_DIFFERENCE'])):
+        a, b, common = row['pmt1'][i], row['pmt2'][i], row['both_min'][i]
+        first += a
+        second += b
+        both += common
+        if (row['histogram'][i] != a+b or common > a+b or both > min(first, second) or
+                first+second-both > row['valid_sync']):
+            raise ValueError('Inconsistent two-PMT MW histogram')
+
+
 def validate_result(c, data):
     """Reject incomplete or mismatched saved arrays before scheduling Qt draws."""
     def between(n, high):
@@ -67,18 +136,37 @@ def validate_result(c, data):
     if c['mode'] == 'mw_decay':
         for name in ('on','off'):
             row = data[name]
-            values = row['histogram']
-            if (not isinstance(values, list) or len(values) != c['MAX_TIME_DIFFERENCE'] or
-                    not between(row['attempts'],c['shots']) or not between(row['valid_sync'],row['attempts']) or
-                    any(not between(n, row['valid_sync']) for n in values) or sum(values) > row['valid_sync']):
+            if not between(row['attempts'],c['shots']) or not between(row['valid_sync'],row['attempts']):
                 raise ValueError('Invalid MW histogram or totals')
+            validate_mw_histogram(c, row)
     else:
         if (not between(data['attempts'],c['max_attempts']) or
                 not between(data['valid_sync'],data['attempts']) or
-                not between(data['readouts'],min(c['goal'],data['valid_sync'])) or
-                any(not between(int(k),65535) or k != str(int(k)) or not between(n,data['readouts'])
-                    for k,n in data['histogram'].items())):
+                not between(data['readouts'],min(c['goal'],data['valid_sync']))):
             raise ValueError('Invalid readout histogram or totals')
+        expected = empty(c)
+        for key in ('histogram','readout1','readout2','heralds'):
+            if key not in expected:
+                if key in data:
+                    raise ValueError('Unexpected PMT histogram')
+                continue
+            hist = data.get(key)
+            if (not isinstance(hist, dict) or any(not between(n,data['readouts']) for n in hist.values())
+                    or sum(hist.values()) != data['readouts']):
+                raise ValueError('Invalid readout totals')
+            if key == 'heralds':
+                if hist.keys() != expected[key].keys():
+                    raise ValueError('Invalid decay sources')
+            else:
+                high = 65535*(c['readout_pmt_count'] if key == 'histogram' else 1)
+                if any(not between(int(k),high) or k != str(int(k)) for k in hist):
+                    raise ValueError('Invalid fluorescence bin')
+        if c['readout_pmt_count'] == 2:
+            def photons(key):
+                return sum(int(k)*n for k,n in data[key].items())
+
+            if photons('readout1') + photons('readout2') != photons('histogram'):
+                raise ValueError('Fluorescence sum does not match the two PMTs')
     summarize(data,c[threshold_key(c)])
 
 
@@ -94,17 +182,30 @@ def summary_text(data, stats):
         for name in ('on', 'off'):
             d, s = data[name], stats[name]
             rate = '—' if s['rate'] is None else f"{s['rate']:.4%}"
-            lines.append(f"MW {name.upper()}   {s['counts']:,} counts / {d['attempts']:,} pulses"
-                         f"   ·   {rate}   ·   SYNC {d['valid_sync']:,}")
+            unit = 'hits' if 'both' in s else 'counts'
+            line = (f"MW {name.upper()}   {s['counts']:,} {unit} / {d['attempts']:,} pulses"
+                    f"   ·   {rate}   ·   SYNC {d['valid_sync']:,}")
+            if 'both' in s:
+                line += f"   ·   PMT1 {s['pmt1']:,} / PMT2 {s['pmt2']:,} / 동시 {s['both']:,}"
+            lines.append(line)
         ratio = '—' if stats['ratio'] is None else f"{stats['ratio']:.3f}×"
         diff = '—' if stats['difference'] is None else f"{100*stats['difference']:+.4f}%p"
         lines.append(f"검출률 ON / OFF   {ratio}   ·   차이 {diff}")
         return '\n'.join(lines)
     line = (f"광펄스 {data['attempts']:,}회   ·   SYNC {data['valid_sync']:,}회"
             f"   ·   유효 판독 {data['readouts']:,}회")
+    if 'heralds' in data:
+        h = data['heralds']
+        line += f"\nDecay   PMT1만 {h['pmt1_only']:,}   ·   PMT2만 {h['pmt2_only']:,}   ·   동시 {h['both']:,}"
     if not data['readouts']:
         return line + '\n판독 데이터 없음 · P(0), P(1) 미정'
     lo, hi = stats['wilson95']
-    return (line + f"\n|0> Dark   {stats['dark']:,}회  {stats['p0']:.2%}"
+    prefix = ''
+    if 'per_channel' in stats:
+        channels = stats['per_channel']
+        line += (f"\n개별 P(1)   READOUT1 {channels['readout1']['p1']:.2%}"
+                 f"   ·   READOUT2 {channels['readout2']['p1']:.2%}")
+        prefix = '형광 합산   '
+    return (line + f"\n{prefix}|0> Dark   {stats['dark']:,}회  {stats['p0']:.2%}"
             f"     |1> Bright   {stats['bright']:,}회  {stats['p1']:.2%}"
             f"\nP(1) - 50%   {100*stats['delta_from_half']:+.2f}%p   ·   95% 신뢰구간 {lo:.2%} – {hi:.2%}")
