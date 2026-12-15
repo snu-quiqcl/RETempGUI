@@ -47,11 +47,11 @@ COMMON = (
     ('SIGNAL_THRESHOLD', '수집 시작 (bin)', 0, 509, 70),
     ('DECAY_THRESHOLD', 'Decay 시작 (bin)', 0, 509, 70),
     ('timeout_s', '배치 timeout (s)', 0.1, 3600., 120.),
-    ('aux1_start', 'AUX1 시작', 0, 1, 1),
-    ('aux1_end', 'AUX1 종료', 0, 1, 1),
-    ('aux2_start', 'AUX2 시작', 0, 1, 1),
-    ('aux2_end', 'AUX2 종료', 0, 1, 1),
 )
+AUX_PHASES = {
+    'mw_decay': {'start': '시작', 'end': '종료'},
+    'readout': {'start': '시작', 'detection': 'Detection', 'end': '종료'},
+}
 SPECIFIC = {
     'mw_decay': (
         ('shots', '조건별 광펄스 수', 1, 100000000, 50000),
@@ -69,7 +69,9 @@ SPECIFIC = {
 
 
 def fields(mode):
-    ordered = COMMON[:1] + SPECIFIC[mode] + COMMON[1:]
+    aux = tuple((f'aux{i}_{phase}', f'AUX{i} {label}', 0, 1, 1)
+                for i in (1, 2) for phase, label in AUX_PHASES[mode].items())
+    ordered = COMMON[:1] + SPECIFIC[mode] + COMMON[1:] + aux
     # Readout never acquires the earlier prompt window.
     return tuple(f for f in ordered if mode != 'readout' or f[0] != 'SIGNAL_THRESHOLD')
 
@@ -114,6 +116,8 @@ def defaults(chamber, mode):
     c['roles']['MW'] = r['roles'].get('MW')
     if mode == 'readout':
         c.update(T_DET=r['T_det'], N_threshold=r['N_threshold'], batch_trials=50000)
+        for i in (1, 2):
+            c[f'aux{i}_detection'] = c[f'aux{i}_start']
         c['roles']['READOUT'] = r['roles'].get('PMT')
     for key, role in detector_options(mode).items():
         c[key] = 1
@@ -130,6 +134,10 @@ def validate(c, chamber=None, mode=None, *, editing=False):
     options = detector_options(base['mode'])
     if not isinstance(c.get('roles'), dict):
         raise ValueError('Invalid QWP pin roles')
+    if base['mode'] == 'readout':
+        # Older presets, queue entries and archives held AUX at its start level.
+        for i in (1, 2):
+            c.setdefault(f'aux{i}_detection', c.get(f'aux{i}_start'))
     for key, role in options.items():
         # Existing single-PMT settings, queued jobs and results lack these fields.
         count = c.setdefault(key, 1)

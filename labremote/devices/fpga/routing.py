@@ -59,9 +59,10 @@ def routes(experiment,c,mode=None,*,all_fields=False):
         for role in ('AOM','TRIG','EOM_7G1','EOM_7G2','EOM_2G'):
             add(('roles',role),role,'fast output','측정·종료 복구')
         add(('roles','MW'),'MW','slow output','OFF 유지' if c.get('mode',mode)=='readout' else 'Zeeman 준비')
+        aux_use = '시작·형광 판독·종료 출력' if c.get('mode',mode)=='readout' else '시작·종료 출력'
         for role in ('AUX1','AUX2'):
             if all_fields or get(c,('roles',role)):
-                add(('roles',role),role,'slow output','시작·종료 출력',True)
+                add(('roles',role),role,'slow output',aux_use,True)
     elif experiment=='decay':
         selected=['PMT1','SYNC','AOM','TRIG']
         if all_fields or c.get('mode','').endswith('dual'):selected.insert(1,'PMT2')

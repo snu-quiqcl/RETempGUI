@@ -19,7 +19,7 @@ def draw(figure, c, data, threshold, source=None):
                       label=f"PMT{i+1}   {stats['decay_channels'][i]:,} decay counts")
         ax.axvline(threshold*BIN_NS, ls=':', color='0.3', label=f'Decay ≥ {threshold*BIN_NS:g} ns')
         ax.set(xlim=(0, edges[-1]), xlabel='PMT − SYNC (ns)', ylabel='Counts / 1.25 ns bin',
-               title=f"EA   |   171 Decay reference   |   {data['attempts']:,} trials")
+               title=f"{c['chamber']}   |   171 Decay reference   |   {data['attempts']:,} trials")
         ax.set_ylim(bottom=0, top=max(1, ax.get_ylim()[1]))
         ax.yaxis.set_major_locator(MaxNLocator(integer=True))
         ax.grid(axis='y', alpha=.22)

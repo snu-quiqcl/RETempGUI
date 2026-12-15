@@ -129,6 +129,17 @@ def _dual_histogram(s, prefix, delays, pointer, value, index, low, width, done):
 
 def _fluorescence(s, c, h, cooling, label, shot, dt, dt2, photons, photons2):
     # The stopwatch values and accepted delays are in registers before reset.
+    detection, restore = [], []
+    for i in (1, 2):
+        name = c['roles'].get(f'AUX{i}')
+        start, level = c[f'aux{i}_start'], c[f'aux{i}_detection']
+        if name and level != start:
+            bit = OUTPUTS[name][2]
+            detection.append((bit, level))
+            restore.append((bit, start))
+    # Both AUX lines share the slow port. Switch them together outside the gate.
+    if detection:
+        s.set_output_port(hd.external_slow_port, detection, 'AUX detection')
     enables = counter_bits(c, 'enable')
     setattr(s, label, s.trigger_out(counter_bits(c, 'reset')))
     s.set_output_port(hd.counter_control_port, [(bit, 1) for bit in enables])
@@ -137,6 +148,8 @@ def _fluorescence(s, c, h, cooling, label, shot, dt, dt2, photons, photons2):
     s.set_output_port(hd.counter_control_port, [(bit, 0) for bit in enables])
     for dest, source in zip((photons, photons2), counter_bits(c, 'result')):
         s.read_counter(dest, source)
+    if restore:
+        s.set_output_port(hd.external_slow_port, restore, 'AUX restore')
     s.set_output_port(h.external_control_port, cooling, 'Cooling after readout')
     if dual_event(c):
         s.write_to_fifo(shot, dt, dt2, DELAY_TAG)
@@ -145,7 +158,7 @@ def _fluorescence(s, c, h, cooling, label, shot, dt, dt2, photons, photons2):
         s.write_to_fifo(shot, dt, photons, EVENT_TAG)
 
 
-def _ea_decay_prefix(settings, h):
+def _decay_prefix(settings, h):
     """Both buttons use Decay itself through SYNC, including its miss address."""
     original = decay_sequence.build_program(settings)
     branch = next(row for row in original.program_list
@@ -165,9 +178,9 @@ def _ea_decay_prefix(settings, h):
     return original, s, valid_sync
 
 
-def _ea_readout(c, batch, h):
+def _decay_readout(c, batch, h):
     dual = c['decay_pmt_count'] == 2
-    original, s, valid_sync = _ea_decay_prefix(dict(
+    original, s, valid_sync = _decay_prefix(dict(
         c, mode='171_dual' if dual else '171_single', SIGNAL_THRESHOLD=0,
         run_number=1, outer_loop_in_fpga=1), h)
     # Decay has already zeroed the run, group and outer-loop registers.
@@ -196,7 +209,7 @@ def _ea_readout(c, batch, h):
 
     # Keep even the encoded no-SYNC destination identical to the original.
     if len(s.program_list) > original.decide_init[0]:
-        raise ValueError('EA readout gate exceeds the 171 Decay branch span')
+        raise ValueError('Readout gate exceeds the 171 Decay branch span')
     while len(s.program_list) < original.decide_init[0]:
         s.nop()
     cooling = [(h.EOM_7G1_out, 1), (h.EOM_7G2_out, 1), (h.AOM_out, 1)]
@@ -226,9 +239,9 @@ def _ea_readout(c, batch, h):
 
 def build_reference(c, reference):
     """Keep Decay's original PMT, histogram, cooling and transfer loops."""
-    if (c['chamber'], c['mode']) != ('EA', 'readout'):
-        raise ValueError('Decay reference requires EA Readout')
-    original, s, valid_sync = _ea_decay_prefix(reference, hardware(c))
+    if c['mode'] != 'readout' or reference['chamber'] != c['chamber']:
+        raise ValueError('Decay reference requires matching Readout settings')
+    original, s, valid_sync = _decay_prefix(reference, hardware(c))
     rows = original.program_list
     start = len(s.program_list) - 1  # first original instruction after SYNC
     cut = original.store_PMT1[0]
@@ -262,41 +275,35 @@ def build_reference(c, reference):
 
 def build_program(c, batch):
     h = hardware(c)
+    if not 1 <= batch.trials <= 65535 or not 1 <= batch.pulses <= 65535:
+        raise ValueError('Invalid QWP batch size')
+    if c['mode'] == 'readout':
+        if batch.levels or batch.repeats != 1 or not 1 <= batch.event_limit <= max_events(c):
+            raise ValueError('Invalid readout batch')
+        return _decay_readout(c, batch, h)
+
     s = SequencerProgram()
-    readout = c['mode'] == 'readout'
     bins = c['MAX_TIME_DIFFERENCE']
     dual = c['decay_pmt_count'] == 2
     stream = stream_mw_delays(c)
-    width = 0 if readout else histogram_rows(c)
+    width = histogram_rows(c)
     mw = OUTPUTS[c['roles']['MW']][2]
-    if not 1 <= batch.trials <= 65535 or not 1 <= batch.pulses <= 65535:
-        raise ValueError('Invalid QWP batch size')
-    if readout:
-        if batch.levels or batch.repeats != 1 or not 1 <= batch.event_limit <= max_events(c):
-            raise ValueError('Invalid readout batch')
-        if c['chamber'] == 'EA':
-            return _ea_readout(c, batch, h)
-    elif batch.levels not in ((1, 0), (1,), (0,)) or (stream and batch.trials > MAX_PAIRED_EVENTS):
+    if batch.levels not in ((1, 0), (1,), (0,)) or (stream and batch.trials > MAX_PAIRED_EVENTS):
         raise ValueError('Invalid MW batch')
 
     # No register state survives logically between start commands.
-    repeat, shot, group, flags, sync, pmt, dt, pointer, value, hits, photons = [reg[i] for i in range(11)]
+    repeat, shot, group, flags, sync, pmt, dt, pointer, value, hits = reg[:10]
     valid_sync = {0: reg[11], 1: reg[12]}
     totals = {0: reg[13], 1: reg[14]}
     words = [reg[i] for i in (15, 16, 17)]
-    pmt2, dt2, photons2 = reg[18], reg[19], reg[20]
+    pmt2, dt2 = reg[18], reg[19]
     _idle(s, c, h, start=True)
     s.load_immediate(repeat, 0)
     s.load_immediate(hits, 0)
-    if readout and dual_event(c):
-        if not dual:
-            s.load_immediate(dt2, NO_CLICK)
-        if c['readout_pmt_count'] == 1:
-            s.load_immediate(photons2, 0)
-    for level in batch.levels or (0,):
+    for level in batch.levels:
         s.load_immediate(valid_sync[level], 0)
         s.load_immediate(totals[level], 0)
-    if not readout and not stream:
+    if not stream:
         s.load_immediate(pointer, 0)
         s.load_immediate(value, 0)
         s.zero_histograms = s.store_word_to_memory(pointer, value)
@@ -305,7 +312,7 @@ def build_program(c, batch):
 
     cooling = [(h.EOM_7G1_out, 1), (h.EOM_7G2_out, 1), (h.AOM_out, 1)]
     s.pair = s.load_immediate(group, 0)
-    for index, level in enumerate(batch.levels or (0,)):
+    for index, level in enumerate(batch.levels):
         prefix = 'block' + str(index)
         again, init, miss, end = (prefix + k for k in ('_cool', '_init', '_miss', '_end'))
         s.load_immediate(shot, 0)
@@ -319,12 +326,11 @@ def build_program(c, batch):
         s.set_output_port(h.external_control_port, [(h.AOM_out, 0)])
         s.wait_n_clocks(c['waiting_time_for_AOM_off'] - 3)
         s.set_output_port(h.external_control_port, [(h.EOM_2G_out, 0)])
-        if not readout:
-            # Same instructions for both conditions. One set + wait(n+2)
-            # gives exactly T_MW sequencer clocks between nominal gate edges.
-            s.set_output_port(hd.external_slow_port, [(mw, level)], 'MW slot')
-            s.wait_n_clocks(c['T_MW'] - 3)
-            s.set_output_port(hd.external_slow_port, [(mw, 0)], 'End MW slot')
+        # Same instructions for both conditions. One set + wait(n+2)
+        # gives exactly T_MW sequencer clocks between nominal gate edges.
+        s.set_output_port(hd.external_slow_port, [(mw, level)], 'MW slot')
+        s.wait_n_clocks(c['T_MW'] - 3)
+        s.set_output_port(hd.external_slow_port, [(mw, 0)], 'End MW slot')
         s.set_output_port(h.external_control_port, [(h.TRIG_out, 1)], 'Optical pulse')
         s.set_output_port(h.external_control_port, [(h.TRIG_out, 0)])
         s.trigger_out([h.PMT1_stopwatch_reset, h.SYNC_stopwatch_reset] + ([h.PMT2_stopwatch_reset] if dual else []))
@@ -340,13 +346,10 @@ def build_program(c, batch):
         s.add(totals[level], totals[level], 1)
         s.branch_if_equal_with_mask(miss, flags, 0, 1 << h.SYNC_stopwatch_stopped_TLI)
         s.add(valid_sync[level], valid_sync[level], 1)
-        low = c['DECAY_THRESHOLD'] if readout else c['SIGNAL_THRESHOLD']
+        low = c['SIGNAL_THRESHOLD']
         if dual:
             _gate_delay(s, prefix+'_p1', flags, h.PMT1_stopwatch_stopped_TLI, pmt, sync, dt, low, bins)
             _gate_delay(s, prefix+'_p2', flags, h.PMT2_stopwatch_stopped_TLI, pmt2, sync, dt2, low, bins)
-            if readout:
-                s.branch_if_less_than(prefix + '_hit', dt, bins)
-                s.branch_if_equal(miss, dt2, NO_CLICK)
         else:
             s.branch_if_equal_with_mask(miss, flags, 0, 1 << h.PMT1_stopwatch_stopped_TLI)
             s.branch_if_less_than(miss, pmt, sync)
@@ -355,13 +358,7 @@ def build_program(c, batch):
             s.branch_if_less_than(prefix + '_hit', dt, bins)
             s.jump(miss)
 
-        if readout:
-            _fluorescence(s, c, h, cooling, prefix + '_hit', shot, dt, dt2, photons, photons2)
-            s.add(hits, hits, 1)
-            s.branch_if_equal(end, hits, batch.event_limit)
-            s.branch_if_less_than(again, shot, batch.pulses)
-            s.jump(end)
-        elif stream:
+        if stream:
             s.write_to_fifo(totals[level], dt, dt2, MW_DELAYS_TAG[level])
         elif dual:
             _dual_histogram(s, prefix, (dt, dt2), pointer, value, index, low, width, miss)
@@ -379,33 +376,30 @@ def build_program(c, batch):
         s.jump(again)
         setattr(s, end, s.nop())
 
-    if readout:
-        s.write_to_fifo(shot, hits, valid_sync[0], READOUT_TAG)
-    else:
-        s.add(repeat, repeat, 1)
-        s.branch_if_less_than('pair', repeat, batch.repeats)
-        s.load_immediate(pointer, 0)
-        for index, level in enumerate(batch.levels):
-            if stream:
-                s.write_to_fifo(totals[level], valid_sync[level], repeat, TOTAL_TAG[level])
-                continue
-            label = 'send' + str(index)
-            for i, word in enumerate(words):
-                if dual and i:
-                    s.add(value, pointer, i * width)
-                line = s.load_word_from_memory(word, value if dual and i else pointer)
-                if i == 0:
-                    setattr(s, label, line)
-                if not dual:
-                    s.add(pointer, pointer, 1)
-            if dual:
-                s.add(pointer, pointer, 1)
-                s.write_to_fifo(*words, DUAL_HIST_TAG[level])
-                s.branch_if_less_than(label, pointer, (3*index + 1) * width)
-                s.add(pointer, pointer, 2*width)
-            else:
-                s.write_to_fifo(*words, HIST_TAG[level])
-                s.branch_if_less_than(label, pointer, (index + 1) * bins)
+    s.add(repeat, repeat, 1)
+    s.branch_if_less_than('pair', repeat, batch.repeats)
+    s.load_immediate(pointer, 0)
+    for index, level in enumerate(batch.levels):
+        if stream:
             s.write_to_fifo(totals[level], valid_sync[level], repeat, TOTAL_TAG[level])
+            continue
+        label = 'send' + str(index)
+        for i, word in enumerate(words):
+            if dual and i:
+                s.add(value, pointer, i * width)
+            line = s.load_word_from_memory(word, value if dual and i else pointer)
+            if i == 0:
+                setattr(s, label, line)
+            if not dual:
+                s.add(pointer, pointer, 1)
+        if dual:
+            s.add(pointer, pointer, 1)
+            s.write_to_fifo(*words, DUAL_HIST_TAG[level])
+            s.branch_if_less_than(label, pointer, (3*index + 1) * width)
+            s.add(pointer, pointer, 2*width)
+        else:
+            s.write_to_fifo(*words, HIST_TAG[level])
+            s.branch_if_less_than(label, pointer, (index + 1) * bins)
+        s.write_to_fifo(totals[level], valid_sync[level], repeat, TOTAL_TAG[level])
     s.stop()
     return s

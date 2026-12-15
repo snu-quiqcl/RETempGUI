@@ -64,6 +64,10 @@ class QWPAlignTab(W.QWidget):
                 font.setBold(True)
                 heading.setFont(font)
                 form.addRow(heading)
+            if not self.mw and key.startswith('aux'):
+                if key == 'aux1_start':
+                    self.add_readout_aux(form)
+                continue
             timed = key in config.TIMES
             if timed or isinstance(default, float):
                 field = W.QDoubleSpinBox()
@@ -99,9 +103,8 @@ class QWPAlignTab(W.QWidget):
         if self.mw:
             note = '각도와 mF는 기록용입니다. MW 주파수·출력은 외부에서 설정하세요. OFF도 동일 시간 대기합니다.'
         else:
-            note = 'MW OFF · 유효 Decay만 재냉각 전 형광 판독 · Dark = 0, Bright = 1'
-            if chamber == 'EA':
-                note = 'Run · ' + note + '\n기존 Decay · 형광 판독 없이 PMT별 시간 히스토그램과 SYNC 검출 수 측정'
+            note = ('Run · MW OFF · 유효 Decay만 재냉각 전 형광 판독 · Dark = 0, Bright = 1\n'
+                    '기존 Decay · 형광 판독 없이 PMT별 시간 히스토그램과 SYNC 검출 수 측정')
         right.addWidget(label(note))
         row = FlowLayout()
         right.addLayout(row)
@@ -111,7 +114,7 @@ class QWPAlignTab(W.QWidget):
         self.reference_button = None
         self._sync_results = {}
         self._comparison = ''
-        if (chamber, mode) == ('EA', 'readout'):
+        if mode == 'readout':
             self.reference_button = W.QPushButton('기존 Decay 1배치')
             self.reference_button.setToolTip(
                 '현재 Decay PMT와 타이밍으로 기존 171 Decay 시퀀서를 실행합니다.\n'
@@ -182,9 +185,30 @@ class QWPAlignTab(W.QWidget):
         self.timer.start(300)
         self.controls()
 
+    def add_readout_aux(self, form):
+        grid = W.QGridLayout()
+        phases = config.AUX_PHASES['readout']
+        for col, title in enumerate(phases.values(), 1):
+            grid.addWidget(W.QLabel(title), 0, col, QtCore.Qt.AlignCenter)
+            grid.setColumnStretch(col, 1)
+        for i in (1, 2):
+            grid.addWidget(W.QLabel(f'AUX{i}'), i, 0)
+            for col, (phase, title) in enumerate(phases.items(), 1):
+                box = W.QComboBox()
+                box.addItems(['0 LOW', '1 HIGH'])
+                box.setAccessibleName(f'AUX{i} {title}')
+                box.currentIndexChanged.connect(self.schedule_save)
+                grid.addWidget(box, i, col)
+                self.fields[f'aux{i}_{phase}'] = box
+        form.addRow(grid)
+        form.addRow(label('Detection은 유효 Decay의 형광 판독에만 적용합니다. 판독 후 시작값으로 복구합니다.'))
+
     def populate(self, c):
         for key, field in self.fields.items():
             with QtCore.QSignalBlocker(field):
+                if isinstance(field, W.QComboBox):
+                    field.setCurrentIndex(c[key])
+                    continue
                 if key == 'N_threshold':
                     field.setMaximum(65535*c['readout_pmt_count'])
                 field.setValue(c[key]/100 if key in config.TIMES else c[key])
@@ -199,7 +223,7 @@ class QWPAlignTab(W.QWidget):
         get = lambda key: self.fields[key].value()
         for i in (1, 2):
             active = self.mapping.optional['AUX'+str(i)][0].isChecked()
-            for suffix in ('start', 'end'):
+            for suffix in config.AUX_PHASES[self.mode]:
                 self.fields[f'aux{i}_{suffix}'].setEnabled(active)
         if self.mw:
             block = get('block_size')
@@ -224,7 +248,8 @@ class QWPAlignTab(W.QWidget):
     def value(self):
         settings = config.identity(self.chamber, self.mode)
         for key, field in self.fields.items():
-            settings[key] = config.to_clocks(key,field.value()) if key in config.TIMES else field.value()
+            value = field.currentIndex() if isinstance(field, W.QComboBox) else field.value()
+            settings[key] = config.to_clocks(key, value) if key in config.TIMES else value
         return config.validate(self.mapping.apply(settings), editing=True)
 
     def load(self):
@@ -353,8 +378,7 @@ class QWPAlignTab(W.QWidget):
         decay = self.mw or 'decay_histograms' in data
         data = analysis.channel_view(data, self.source.currentData())
         cut = self.cut.value()
-        text = analysis.summary_text(data, analysis.summarize(data, cut),
-                                     ea_readout=self.reference_button is not None)
+        text = analysis.summary_text(data, analysis.summarize(data, cut), chamber=c['chamber'])
         self.summary.setText(text + ('\n' + self._comparison if self._comparison else ''))
         with QtCore.QSignalBlocker(self.slider):
             if not decay:

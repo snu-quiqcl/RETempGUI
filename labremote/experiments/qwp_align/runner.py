@@ -65,7 +65,7 @@ class QWPAlignRunner(WorkflowTask):
             done, total = analysis.progress(c, data)
             report.update(completed=done, target=total, goal_reached=done == total,
                           elapsed_s=time.monotonic()-started, summary=analysis.summarize(data, threshold))
-            if (chamber, mode) == ('EA', 'readout'):
+            if mode == 'readout':
                 n, sync = data['attempts'], data['valid_sync']
                 report['summary'].update(valid_sync=sync, missed_sync=n-sync if n else None,
                                          sync_fraction=sync/n if n else None)

@@ -188,7 +188,7 @@ def progress(c, data):
     return data['readouts'], c['goal']
 
 
-def summary_text(data, stats, *, ea_readout=False):
+def summary_text(data, stats, *, chamber=None):
     if 'decay_histograms' in data:
         return decay_reference.summary_text(data, stats)
     if 'on' in data:
@@ -206,10 +206,8 @@ def summary_text(data, stats, *, ea_readout=False):
         diff = '—' if stats['difference'] is None else f"{100*stats['difference']:+.4f}%p"
         lines.append(f"검출률 ON / OFF   {ratio}   ·   차이 {diff}")
         return '\n'.join(lines)
-    line = (f"광펄스 {data['attempts']:,}회   ·   SYNC {data['valid_sync']:,}회"
-            f"   ·   유효 판독 {data['readouts']:,}회")
-    if ea_readout:
-        line = f"EA Readout · 유효 판독 {data['readouts']:,}회\n{decay_reference.sync_text(data)}"
+    label = f"{chamber} Readout" if chamber else "Readout"
+    line = f"{label} · 유효 판독 {data['readouts']:,}회\n{decay_reference.sync_text(data)}"
     if 'heralds' in data:
         h = data['heralds']
         line += f"\nDecay   PMT1만 {h['pmt1_only']:,}   ·   PMT2만 {h['pmt2_only']:,}   ·   동시 {h['both']:,}"

@@ -25,10 +25,14 @@ def two_pmts(mode, *, decay=2, readout=2, **values):
     with m.scope(PROFILE,'qwp_align'):
         c = settings(mode, **values)
         c['decay_pmt_count'] = decay
-        c['roles']['PMT2'] = m.signal_token(m.DEFAULT_ROLES['PMTC']) if decay == 2 else None
+        def second_pmt(primary, names):
+            return next(token for token in (m.signal_token(m.DEFAULT_ROLES[name]) for name in names)
+                        if token != c['roles'][primary])
+
+        c['roles']['PMT2'] = second_pmt('PMT1', ('PMTC', 'PMTA')) if decay == 2 else None
         if mode == 'readout':
             c['readout_pmt_count'] = readout
-            c['roles']['READOUT2'] = m.signal_token(m.DEFAULT_ROLES['PMTFC']) if readout == 2 else None
+            c['roles']['READOUT2'] = second_pmt('READOUT', ('PMTFC', 'PMTFA')) if readout == 2 else None
         return config.validate(c)
 
 
@@ -76,7 +80,8 @@ def simulate(c, program, pulses, *, trace=True):
             ports[k] = (ports[k]&~target) | (imm&target)
             if trace:
                 events.append((t,comment,(ports[m.hd.external_slow_port]>>mw_bit)&1,
-                               ports[m.hd.external_control_port],ports[m.hd.counter_control_port]))
+                               ports[m.hd.external_control_port],ports[m.hd.counter_control_port],
+                               ports[m.hd.external_slow_port]))
             if comment == 'Optical pulse' or pc-1 == program.label_dict.get('trial'):
                 dt, count = pulses[index]
                 index += 1
@@ -113,11 +118,21 @@ class SequenceTests(unittest.TestCase):
         ctx.__enter__()
         self.addCleanup(ctx.__exit__, None,None,None)
 
-    def test_ea_decay_reference_uses_legacy_loops_and_tag_100(self):
+    def test_decay_reference_uses_legacy_loops_and_tag_100(self):
+        for chamber in ('EA', 'EC'):
+            with self.subTest(chamber=chamber):
+                self.check_decay_reference(chamber)
+        for c in (settings('mw_decay'), settings('mw_decay','EC'),
+                  settings('readout',batch_trials=4,wo_cooling_number=5)):
+            with self.assertRaises(ValueError):
+                decay_reference.settings(c)
+
+    def check_decay_reference(self, chamber):
         for n in (1, 2):
-            c = two_pmts('readout', decay=n, readout=1, batch_trials=9, max_attempts=7,
+            c = two_pmts('readout', chamber=chamber, decay=n, readout=1, batch_trials=9, max_attempts=7,
                          wo_cooling_number=3, DECAY_THRESHOLD=70, MAX_TIME_DIFFERENCE=102)
             ref = decay_reference.settings(c)
+            self.assertEqual(ref['chamber'], chamber)
             self.assertEqual(ref['mode'], '171_single' if n == 1 else '171_dual')
             self.assertEqual((ref['run_number'], ref['outer_loop_in_fpga'], ref['outer_loop']), (2,1,1))
             self.assertEqual(ref['roles']['SYNC'],c['roles']['SYNC'])
@@ -154,12 +169,13 @@ class SequenceTests(unittest.TestCase):
             empty['valid_sync'] = 7
             with self.assertRaises(ValueError):
                 analysis.validate_result(c,empty)
-        for c in (settings('mw_decay'), settings('readout','EC'),
-                  settings('readout',batch_trials=4,wo_cooling_number=5)):
-            with self.assertRaises(ValueError):
-                decay_reference.settings(c)
 
-    def test_ea_readout_matches_decay_bytes_including_sync_branch(self):
+    def test_readout_matches_decay_bytes_including_sync_branch(self):
+        for chamber in ('EA', 'EC'):
+            with self.subTest(chamber=chamber):
+                self.check_readout_bytes(chamber)
+
+    def check_readout_bytes(self, chamber):
         def upload(program):
             target = Mock()
             program.program(show=False, target=target)
@@ -169,7 +185,7 @@ class SequenceTests(unittest.TestCase):
             for readout in (1, 2):
                 for aux in (False, True):
                     with self.subTest(decay=decay, readout=readout, aux=aux):
-                        c = two_pmts('readout', decay=decay, readout=readout,
+                        c = two_pmts('readout', chamber=chamber, decay=decay, readout=readout,
                                      waiting_time_for_AOM_off=30, waiting_time_for_AOM_on=50,
                                      waiting_time_for_stopwatch=21, wo_cooling_number=3,
                                      batch_trials=11, max_attempts=11, goal=4)
@@ -191,8 +207,13 @@ class SequenceTests(unittest.TestCase):
                         rows, _, n = simulate(c,program,[('no_sync',0)]*11)
                         self.assertEqual((n,rows),(11,[[11,0,0,115]]))
 
-    def test_ea_readout_50000_sync_and_one_gate_per_valid_trial(self):
-        c = two_pmts('readout', batch_trials=50000, max_attempts=50000,
+    def test_readout_50000_sync_and_one_gate_per_valid_trial(self):
+        for chamber in ('EA', 'EC'):
+            with self.subTest(chamber=chamber):
+                self.check_readout_gates(chamber)
+
+    def check_readout_gates(self, chamber):
+        c = two_pmts('readout', chamber=chamber, batch_trials=50000, max_attempts=50000,
                      wo_cooling_number=10, DECAY_THRESHOLD=70, MAX_TIME_DIFFERENCE=120)
         c['roles'].update(READOUT=c['roles']['PMT1'], READOUT2=c['roles']['PMT2'])
         batch = sequence.readout_batch(c,0,0)
@@ -217,6 +238,66 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(events[gate][3] & ((1<<h.EOM_7G1_out)|(1<<h.EOM_7G2_out)|(1<<h.EOM_2G_out)),0)
         self.assertTrue(events[gate][4])
         self.assertFalse(events[gate+1][4])
+
+    def test_readout_aux_only_during_accepted_fluorescence(self):
+        for chamber in ('EA', 'EC'):
+            for decay, readout in ((1,1),(1,2),(2,1),(2,2)):
+                with self.subTest(chamber=chamber, decay=decay, readout=readout):
+                    c = two_pmts('readout', chamber=chamber, decay=decay, readout=readout,
+                                 aux1_start=1, aux1_detection=0, aux1_end=0,
+                                 aux2_start=0, aux2_detection=1, aux2_end=0,
+                                 max_attempts=5, goal=2, wo_cooling_number=1)
+                    batch = sequence.readout_batch(c,0,0)
+                    a, b = (1 << m.OUTPUTS[c['roles'][key]][2] for key in ('AUX1','AUX2'))
+                    pulses = [('no_sync',0),(69,0),((70,71),(1,2)),(None,0),(80,0)]
+                    program = sequence.build_program(c,batch)
+                    rows, events, n = simulate(c,program,pulses)
+                    self.assertEqual((n,rows[-1]),(5,[5,2,4,115]))
+                    moves = [(e[1],e[5]) for e in events if e[1] in ('AUX detection','AUX restore')]
+                    self.assertEqual(moves,[('AUX detection',b),('AUX restore',a)]*2)
+                    trig = 1 << sequence.hardware(c).TRIG_out
+                    self.assertEqual([e[5] for e in events if e[3] & trig],[a]*5)
+                    self.assertEqual([e[5] for e in events if e[4]],[b]*4)
+                    self.assertEqual(events[-1][5],a)
+                    # Exactly one masked write on each side of the unchanged gate.
+                    ops = program.program_list
+                    begin = next(i for i,r in enumerate(ops) if r[-1]=='AUX detection')
+                    end = next(i for i,r in enumerate(ops) if r[-1]=='AUX restore')
+                    self.assertEqual([r[1] for r in ops[begin+1:end]],
+                                     ['trigger_out','set','set','waiti','set']+['read']*readout)
+                    self.assertEqual(ops[end+1][-1],'Cooling after readout')
+                    self.assertEqual([ops[i][6] for i in (begin,end)],[a | b]*2)
+                    _, cleanup, _ = simulate(c,sequence.cleanup_program(c),[])
+                    self.assertEqual(cleanup[-1][5],0)
+                    ref = sequence.build_reference(c,decay_reference.settings(c))
+                    _, reference, _ = simulate(c,ref,pulses)
+                    self.assertTrue(all(e[5]==a for e in reference if e[3] & trig))
+                    self.assertFalse(any(e[1]=='AUX detection' for e in reference))
+
+    def test_readout_aux_legacy_levels_and_unused_outputs(self):
+        c = settings('readout',aux1_start=0,aux2_start=1)
+        del c['aux1_detection'], c['aux2_detection']
+        upgraded = config.validate(c)
+        self.assertEqual((upgraded['aux1_detection'],upgraded['aux2_detection']),(0,1))
+        self.assertNotIn('aux1_detection',c)
+        for invalid in (-1,2,True,0.5):
+            with self.assertRaises(ValueError):
+                config.validate(dict(upgraded,aux1_detection=invalid))
+        with self.assertRaises(ValueError):
+            config.validate(dict(settings('mw_decay'),aux1_detection=0))
+        batch = sequence.readout_batch(upgraded,0,0)
+        for enabled in (True,False):
+            c = dict(upgraded,roles=dict(upgraded['roles']))
+            if not enabled:
+                c['roles']['AUX1'] = None
+                c['aux1_detection'] = 1
+            ops = sequence.build_program(c,batch).program_list
+            self.assertFalse(any(r[-1] in ('AUX detection','AUX restore') for r in ops))
+            c['aux2_detection'] = 0
+            ops = sequence.build_program(c,batch).program_list
+            mask = 1 << m.OUTPUTS[c['roles']['AUX2']][2]
+            self.assertEqual([(r[5],r[6]) for r in ops if r[-1] in ('AUX detection','AUX restore')],
+                             [(0,mask),(mask,mask)])
 
     def test_dual_mw_counts_and_reanalysis(self):
         for block, limit in ((2,8),(4,3),(0,8)):
@@ -396,7 +477,7 @@ class SequenceTests(unittest.TestCase):
         readouts = [i for i,e in enumerate(events) if e[1]=='Readout']
         self.assertEqual(len(readouts),3)
         for i in readouts:
-            previous = next(j for j in range(i-1,-1,-1) if events[j][1]=='Optical pulse')
+            previous = next(j for j in range(i-1,-1,-1) if events[j][3] & (1 << h.TRIG_out))
             self.assertTrue(all(not (e[3] & 1<<h.AOM_out) for e in events[previous:i]))
             self.assertEqual(events[i][3] & ((1<<h.EOM_7G1_out)|(1<<h.EOM_7G2_out)|(1<<h.EOM_2G_out)),0)
             self.assertTrue(events[i][4])
@@ -527,15 +608,21 @@ class PipelineTests(unittest.TestCase):
         self.check_workspace(dual=True)
 
     def test_ea_decay_button_preserves_qwp_transport_and_regular_run(self):
+        self.check_decay_button('EA')
+
+    def test_ec_decay_button_preserves_qwp_transport_and_regular_run(self):
+        self.check_decay_button('EC')
+
+    def check_decay_button(self, chamber):
         from PyQt5.QtCore import Qt
         from labremote.experiments.qwp_align.tab import QWPAlignTab, W
-        v = QWPAlignTab(self.worker,'EA','readout')
+        v = QWPAlignTab(self.worker,chamber,'readout')
         self.addCleanup(v.deleteLater)
         self.addCleanup(v.close)
         v.setAttribute(Qt.WA_DontShowOnScreen)
         v.show()
         v.directory.setText(str(self.path))
-        c = two_pmts('readout', goal=1, batch_trials=10, max_attempts=20, wo_cooling_number=5,
+        c = two_pmts('readout', chamber=chamber, goal=1, batch_trials=10, max_attempts=20, wo_cooling_number=5,
                      DECAY_THRESHOLD=70, MAX_TIME_DIFFERENCE=102)
         v.populate(c)
         self.assertEqual(v.value(),c)
@@ -564,6 +651,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(report['summary']['valid_sync'],8)
         self.assertEqual(report['summary']['missed_sync'],2)
         self.assertEqual(report['decay_reference']['mode'],'171_dual')
+        self.assertEqual(report['decay_reference']['chamber'],chamber)
         folder = Path(report['folder'])
         self.assertFalse((folder/'events.csv').exists())
         self.assertTrue((folder/'qwp.png').exists())
@@ -577,6 +665,7 @@ class PipelineTests(unittest.TestCase):
         v.cut.setValue(72)
         self.assertIn('Decay 0',v.summary.text())
         v.render_plot()
+        self.assertTrue(v.figure.axes[0].get_title().startswith(chamber))
         self.assertEqual(v.value(),c)
         self.device.start_sequencer = self.start
         self.pulses = [(80,3)]
@@ -585,6 +674,10 @@ class PipelineTests(unittest.TestCase):
         APP.processEvents()
         self.assertNotIn('decay_reference',report)
         v.result_updates.flush()
+        self.assertIn(f'{chamber} Readout',v.summary.text())
+        self.assertEqual(report['summary']['valid_sync'],1)
+        self.assertEqual(report['summary']['missed_sync'],0)
+        self.assertEqual(report['summary']['sync_fraction'],1.)
         self.assertIn('SYNC 검출 1 / 1회 (100.00%)',v.summary.text())
         self.assertIn('직전 기존 Decay · SYNC 검출 8 / 10회',v.summary.text())
         self.assertEqual(report['summary']['p1'],1.)
@@ -628,7 +721,7 @@ class PipelineTests(unittest.TestCase):
             slot.choice.setCurrentIndex(slot.choice.findData(w.name))
             v = slot.current
             self.assertIsNotNone(v,slot.info.text())
-            self.assertEqual(v.reference_button is not None, (v.chamber,v.mode) == ('EA','readout'))
+            self.assertEqual(v.reference_button is not None, v.mode == 'readout')
             if dual:
                 self.assertEqual(set(v.mapping.qwp_counts),set(config.detector_options(v.mode)))
                 for key,(box,path) in v.mapping.qwp_counts.items():
@@ -652,11 +745,22 @@ class PipelineTests(unittest.TestCase):
             v.fields['angle_deg'].setValue(12.5)
             v.fields['batch_trials'].setValue(3)
             if v.mw:
+                self.assertNotIn('aux1_detection',v.fields)
                 v.fields['shots'].setValue(4)
                 v.fields['block_size'].setValue(2)
                 v.fields['T_MW'].setValue(12.34)
                 self.assertEqual(v.value()['T_MW'],1234)
             else:
+                self.assertEqual(v.fields['aux1_detection'].currentIndex(),v.fields['aux1_start'].currentIndex())
+                aux_pin = v.value()['roles']['AUX1']
+                v.mapping.optional['AUX1'][0].setChecked(False)
+                self.assertFalse(v.fields['aux1_detection'].isEnabled())
+                v.mapping.optional['AUX1'][0].setChecked(True)
+                v.mapping.choices[('roles','AUX1')].setCurrentText(aux_pin)
+                self.assertEqual(v.value()['roles']['AUX1'],aux_pin)
+                self.assertTrue(v.fields['aux1_detection'].isEnabled())
+                v.fields['aux1_detection'].setCurrentIndex(0)
+                self.assertEqual(v.value()['aux1_detection'],0)
                 v.fields['goal'].setValue(3)
                 v.fields['max_attempts'].setValue(7)
             v.save()
@@ -724,6 +828,7 @@ class PipelineTests(unittest.TestCase):
                     self.assertEqual(result['summary']['on']['both'],4)
                     self.assertEqual(result['summary']['on']['photons'],8)
             else:
+                self.assertEqual(result['settings']['aux1_detection'],0)
                 self.assertEqual(result['summary']['p1'],2/3)
                 self.assertIn('33.33%',v.summary.text())
                 with (folder/'events.csv').open() as stream:
