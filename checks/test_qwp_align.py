@@ -11,7 +11,8 @@ from unittest.mock import Mock, patch
 from checks.test_measurement_aux import APP, PROFILE, m
 from checks.test_continuous_characterization import Controller
 from labremote.configuration import experiment_settings
-from labremote.experiments.qwp_align import config, sequence, analysis, acquisition
+from labremote.experiments.qwp_align import config, sequence, analysis, acquisition, decay_reference
+from labremote.experiments.decay import sequence as decay_sequence
 from labremote.runtime.errors import OperationCancelled, AcquisitionTimeout
 
 
@@ -76,7 +77,7 @@ def simulate(c, program, pulses, *, trace=True):
             if trace:
                 events.append((t,comment,(ports[m.hd.external_slow_port]>>mw_bit)&1,
                                ports[m.hd.external_control_port],ports[m.hd.counter_control_port]))
-            if comment == 'Optical pulse':
+            if comment == 'Optical pulse' or pc-1 == program.label_dict.get('trial'):
                 dt, count = pulses[index]
                 index += 1
                 dt, dt2 = dt if isinstance(dt, tuple) else (dt, None)
@@ -111,6 +112,41 @@ class SequenceTests(unittest.TestCase):
         ctx = m.scope(PROFILE, 'qwp_align')
         ctx.__enter__()
         self.addCleanup(ctx.__exit__, None,None,None)
+
+    def test_ea_decay_reference_uses_legacy_loops_and_tag_100(self):
+        for n in (1, 2):
+            c = two_pmts('readout', decay=n, readout=1, batch_trials=9, max_attempts=7,
+                         wo_cooling_number=3, DECAY_THRESHOLD=70, MAX_TIME_DIFFERENCE=102)
+            ref = decay_reference.settings(c)
+            self.assertEqual(ref['mode'], '171_single' if n == 1 else '171_dual')
+            self.assertEqual((ref['run_number'], ref['outer_loop_in_fpga'], ref['outer_loop']), (2,1,1))
+            self.assertEqual(ref['roles']['SYNC'],c['roles']['SYNC'])
+            self.assertNotIn('MW',ref['roles'])
+            self.assertNotIn('READOUT',ref['roles'])
+            p = decay_sequence.build_program(ref)
+            rows, _, count = simulate(c, p, [(69,0),((70,71),0),('no_sync',0),(None,0),(101,0),(102,0)])
+            self.assertEqual(count,6)
+            data = decay_reference.decode(c,rows)
+            stats = analysis.summarize(data,70)
+            self.assertEqual(stats['decay_channels'],[2,1][:n])
+            self.assertEqual(stats['prompt_channels'],[1,0][:n])
+            self.assertIsNone(data['valid_sync'])
+            self.assertEqual(analysis.progress(c,data),(6,6))
+            self.assertIn('SYNC 검출 확인', analysis.summary_text(data,stats))
+            with self.assertRaises(ValueError):
+                decay_reference.decode(c,rows[:-1])
+            rows[-1][3] = 115
+            with self.assertRaises(ValueError):
+                decay_reference.decode(c,rows)
+            empty = decay_reference.decode(c,[[0,0,0,100]]*len(rows))
+            self.assertIn('SYNC 수신 여부 미확인',analysis.summary_text(empty,analysis.summarize(empty,70)))
+            empty['valid_sync'] = 0
+            with self.assertRaises(ValueError):
+                analysis.validate_result(c,empty)
+        for c in (settings('mw_decay'), settings('readout','EC'),
+                  settings('readout',batch_trials=4,wo_cooling_number=5)):
+            with self.assertRaises(ValueError):
+                decay_reference.settings(c)
 
     def test_dual_mw_counts_and_reanalysis(self):
         for block, limit in ((2,8),(4,3),(0,8)):
@@ -420,6 +456,81 @@ class PipelineTests(unittest.TestCase):
     def test_dual_ui_queue_and_results(self):
         self.check_workspace(dual=True)
 
+    def test_ea_decay_button_preserves_qwp_transport_and_regular_run(self):
+        from PyQt5.QtCore import Qt
+        from labremote.experiments.qwp_align.tab import QWPAlignTab, W
+        v = QWPAlignTab(self.worker,'EA','readout')
+        self.addCleanup(v.deleteLater)
+        self.addCleanup(v.close)
+        v.setAttribute(Qt.WA_DontShowOnScreen)
+        v.show()
+        v.directory.setText(str(self.path))
+        c = two_pmts('readout', goal=1, batch_trials=10, max_attempts=20, wo_cooling_number=5,
+                     DECAY_THRESHOLD=70, MAX_TIME_DIFFERENCE=102)
+        v.populate(c)
+        self.assertEqual(v.value(),c)
+        self.assertIn('10회',v.reference_button.text())
+        with m.scope(PROFILE,'decay'):
+            expected = Mock()
+            decay_sequence.build_program(decay_reference.settings(c)).program(show=False,target=expected)
+        self.device.load_prog = Mock()
+        def send_reference():
+            self.device.starts += 1
+            self.device.rows = [[0,0,0,100] for _ in range(68)]
+            self.device.rows[23] = [1,2,3,100]
+            self.device.rows[34+24] = [4,0,0,100]
+        self.device.start_sequencer = send_reference
+        v.reference_button.click()
+        self.assertIsNotNone(v.own_handle,v.status.text())
+        report = v.own_handle.wait(15)
+        APP.processEvents()
+        v.result_updates.flush()
+        self.assertIn('FIFO 합계 10',v.summary.text())
+        self.assertEqual(v.progress_bar.value(),1000)
+        self.assertEqual(self.device.starts,1)
+        self.assertEqual(self.device.load_prog.call_args_list,expected.load_prog.call_args_list)
+        self.assertEqual(report['summary']['decay_channels'],[5,4])
+        self.assertEqual(report['decay_reference']['mode'],'171_dual')
+        folder = Path(report['folder'])
+        self.assertFalse((folder/'events.csv').exists())
+        self.assertTrue((folder/'qwp.png').exists())
+        self.assertIn(',1,2,3,100,',(folder/'raw_fifo.csv').read_text())
+        file = folder/'results.json'
+        with patch.object(W.QFileDialog,'getOpenFileName',return_value=(str(file),'')):
+            v.open_result()
+        self.assertIn('FIFO 합계 10',v.summary.text())
+        self.assertIn('SYNC 검출 확인',v.summary.text())
+        self.assertTrue(v.source.isHidden())
+        v.cut.setValue(72)
+        self.assertIn('Decay 0',v.summary.text())
+        v.render_plot()
+        self.assertEqual(v.value(),c)
+        self.device.start_sequencer = self.start
+        self.pulses = [(80,3)]
+        v.start()
+        report = v.own_handle.wait(15)
+        APP.processEvents()
+        self.assertNotIn('decay_reference',report)
+        self.assertEqual(report['summary']['p1'],1.)
+        self.assertEqual(v.cut.value(),c['N_threshold'])
+        self.assertFalse(v.source.isHidden())
+
+    def test_bad_reference_fifo_is_saved_without_a_false_sync_result(self):
+        from labremote.api.devices import device_api
+        c = settings('readout',batch_trials=100,wo_cooling_number=10,MAX_TIME_DIFFERENCE=102)
+        self.device.start_sequencer = lambda: setattr(self.device, 'rows', [[100,0,0,115]])
+        handle = device_api(self.worker).run_qwp_align('EA','readout',settings=c,directory=self.path,
+                                                       decay_reference=True)
+        with self.assertRaises(ValueError):
+            handle.wait(15)
+        file, = self.path.rglob('results.json')
+        saved = json.loads(file.read_text(encoding='utf8'))
+        self.assertEqual(saved['status'],'failed')
+        self.assertEqual(saved['completed_batches'],0)
+        self.assertIsNone(saved['data']['valid_sync'])
+        self.assertIn('100,0,0,115,',(file.parent/'raw_fifo.csv').read_text(encoding='utf8'))
+        self.assertEqual(self.controller.cleanups,2)
+
     def check_workspace(self, dual):
         from labremote.ui.experiment_workspace import ExperimentWorkspace
         from labremote.runtime.experiment_jobs import make_job,execute
@@ -441,6 +552,7 @@ class PipelineTests(unittest.TestCase):
             slot.choice.setCurrentIndex(slot.choice.findData(w.name))
             v = slot.current
             self.assertIsNotNone(v,slot.info.text())
+            self.assertEqual(v.reference_button is not None, (v.chamber,v.mode) == ('EA','readout'))
             if dual:
                 self.assertEqual(set(v.mapping.qwp_counts),set(config.detector_options(v.mode)))
                 for key,(box,path) in v.mapping.qwp_counts.items():

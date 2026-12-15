@@ -1,5 +1,6 @@
 """Cumulative statistics from complete, validated QWP batches only."""
 from math import sqrt
+from . import decay_reference
 
 
 def mw_arrays(c):
@@ -31,7 +32,9 @@ def _increment(histogram, count):
 
 
 def accumulate(data, batch):
-    if 'channels' in batch:
+    if 'decay_histograms' in data:
+        data.update(batch)  # The reference is exactly one complete batch.
+    elif 'channels' in batch:
         for name, channel in batch['channels'].items():
             result = data[name]
             result['attempts'] += channel['attempts']
@@ -57,7 +60,7 @@ def accumulate(data, batch):
 
 def channel_view(data, source):
     """Select a histogram for live/offline analysis without altering the snapshot."""
-    if not source:
+    if not source or 'decay_histograms' in data:
         return data
     if 'on' in data:
         return {name: dict(attempts=row['attempts'], valid_sync=row['valid_sync'], histogram=row[source])
@@ -66,6 +69,8 @@ def channel_view(data, source):
 
 
 def summarize(data, threshold):
+    if 'decay_histograms' in data:
+        return decay_reference.summarize(data, threshold)
     if 'on' in data:
         result = dict(decay_start_bin=threshold)
         for name in ('on', 'off'):
@@ -102,8 +107,10 @@ def summarize(data, threshold):
     return result
 
 
-def threshold_key(c):
-    return 'DECAY_THRESHOLD' if c['mode'] == 'mw_decay' else 'N_threshold'
+def threshold_key(c, data=None):
+    if c['mode'] == 'mw_decay' or (data is not None and 'decay_histograms' in data):
+        return 'DECAY_THRESHOLD'
+    return 'N_threshold'
 
 
 def validate_mw_histogram(c, row):
@@ -130,6 +137,9 @@ def validate_mw_histogram(c, row):
 
 def validate_result(c, data):
     """Reject incomplete or mismatched saved arrays before scheduling Qt draws."""
+    if 'decay_histograms' in data:
+        return decay_reference.validate(c, data)
+
     def between(n, high):
         return type(n) is int and 0 <= n <= high
 
@@ -171,12 +181,16 @@ def validate_result(c, data):
 
 
 def progress(c, data):
+    if 'decay_histograms' in data:
+        return data['attempts'], decay_reference.trials(c)
     if c['mode'] == 'mw_decay':
         return data['on']['attempts']+data['off']['attempts'], 2*c['shots']
     return data['readouts'], c['goal']
 
 
 def summary_text(data, stats):
+    if 'decay_histograms' in data:
+        return decay_reference.summary_text(data, stats)
     if 'on' in data:
         lines = []
         for name in ('on', 'off'):

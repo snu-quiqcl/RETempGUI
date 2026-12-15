@@ -3,7 +3,8 @@ import threading
 import time
 
 from labremote.runtime.errors import AcquisitionTimeout, OperationCancelled
-from . import analysis
+from labremote.experiments.decay import sequence as decay_sequence
+from . import analysis, decay_reference
 from . import sequence as seq
 from .config import dual_event
 
@@ -115,7 +116,7 @@ def cleanup(controller, c):
     controller._run(seq.cleanup_program(c), 0, threading.Event())
 
 
-def run(controller, c, cancelled, on_raw, on_batch):
+def run(controller, c, cancelled, on_raw, on_batch, *, reference=None):
     controller._idle()
     d = controller.device
     mw = c['mode'] == 'mw_decay'
@@ -140,18 +141,18 @@ def run(controller, c, cancelled, on_raw, on_batch):
         cleanup(controller, c)
         while True:
             check()
-            if mw:
+            if reference is not None:
+                maximum = c['decay_pmt_count'] * c['MAX_TIME_DIFFERENCE'] // 3
+            elif mw:
                 batch = next(batches, None)
                 if batch is None:
                     break
+                size = batch.trials if seq.stream_mw_delays(c) else seq.histogram_rows(c)
+                maximum = (size + 1) * len(batch.levels)
             else:
                 if attempts >= c['max_attempts'] or events >= c['goal']:
                     break
                 batch = seq.readout_batch(c, attempts, events)
-            if mw:
-                size = batch.trials if seq.stream_mw_delays(c) else seq.histogram_rows(c)
-                maximum = (size + 1) * len(batch.levels)
-            else:
                 maximum = batch.event_limit * (2 if dual_event(c) else 1) + 1
             stale = length()
             while stale:
@@ -161,7 +162,9 @@ def run(controller, c, cancelled, on_raw, on_batch):
                 if not isinstance(old, list) or len(old) != size:
                     raise ValueError('QWP FIFO flush failed')
                 stale -= size
-            if batch != uploaded:
+            if reference is not None:
+                decay_sequence.build_program(reference).program(show=False, target=d)
+            elif batch != uploaded:
                 seq.build_program(c, batch).program(show=False, target=d)
                 uploaded = batch
             check()
@@ -190,6 +193,9 @@ def run(controller, c, cancelled, on_raw, on_batch):
                 if state == 'stopped':
                     break
                 time.sleep(.002)
+            if reference is not None:
+                on_batch(index, decay_reference.decode(c, rows), time.monotonic()-started)
+                break
             data = decode(c, batch, rows)
             on_batch(index, data, time.monotonic()-started)
             if not mw:

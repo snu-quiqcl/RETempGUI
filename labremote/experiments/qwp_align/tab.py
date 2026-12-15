@@ -15,7 +15,7 @@ from labremote.ui.experiment_mapping import MappingEditor
 from labremote.ui.experiment_sidebar import install_settings_toggle
 from labremote.ui.responsive import FlowLayout
 from labremote.ui.task_updates import subscribe
-from . import analysis, config, plotting
+from . import analysis, config, decay_reference, plotting
 
 
 def label(text=''):
@@ -96,16 +96,30 @@ class QWPAlignTab(W.QWidget):
         right = W.QVBoxLayout(result)
         self.plan = label()
         right.addWidget(self.plan)
-        right.addWidget(label('각도와 mF는 기록용입니다. MW 주파수·출력은 외부에서 설정하세요. OFF도 동일 시간 대기합니다.'
-                              if self.mw else 'MW OFF · 유효 Decay만 재냉각 전 형광 판독 · Dark = 0, Bright = 1'))
+        if self.mw:
+            note = '각도와 mF는 기록용입니다. MW 주파수·출력은 외부에서 설정하세요. OFF도 동일 시간 대기합니다.'
+        else:
+            note = 'MW OFF · 유효 Decay만 재냉각 전 형광 판독 · Dark = 0, Bright = 1'
+            if chamber == 'EA':
+                note = 'Run · ' + note + '\n기존 Decay · 형광 판독 없이 PMT별 시간 히스토그램만 측정'
+        right.addWidget(label(note))
         row = FlowLayout()
         right.addLayout(row)
         self.run = W.QPushButton(f'Run {chamber} {config.MODES[mode]}')
+        row.addWidget(self.run)
+        self.run.clicked.connect(self.start)
+        self.reference_button = None
+        if (chamber, mode) == ('EA', 'readout'):
+            self.reference_button = W.QPushButton('기존 Decay 1배치')
+            self.reference_button.setToolTip(
+                '현재 Decay PMT와 타이밍으로 기존 171 Decay 시퀀서를 실행합니다.\n'
+                '완전한 냉각 그룹만 실행하고 0번 bin부터 수집합니다. 형광 판독과 SYNC 총횟수 집계는 없습니다.')
+            self.reference_button.clicked.connect(self.start_reference)
+            row.addWidget(self.reference_button)
         self.stop = W.QPushButton('Stop / save partial')
         self.open_button = W.QPushButton('결과 열기')
         choose = W.QPushButton('저장 폴더')
-        for btn, action in [(self.run,self.start), (self.stop,self.cancel), (self.open_button,self.open_result),
-                            (choose,self.choose_folder)]:
+        for btn, action in [(self.stop,self.cancel), (self.open_button,self.open_result), (choose,self.choose_folder)]:
             row.addWidget(btn)
             btn.clicked.connect(action)
         self.directory = W.QLineEdit(str(tab_data_directory(None, 'qwp_align', chamber, mode)))
@@ -138,7 +152,8 @@ class QWPAlignTab(W.QWidget):
         self.source.hide()
         self.source.currentIndexChanged.connect(self.redraw)
         line.addWidget(self.source)
-        line.addWidget(W.QLabel('분석 · Decay 시작 bin' if self.mw else '분석 · Bright ≥'))
+        self.cut_label = W.QLabel('분석 · Decay 시작 bin' if self.mw else '분석 · Bright ≥')
+        line.addWidget(self.cut_label)
         self.slider = W.QSlider(QtCore.Qt.Horizontal)
         self.cut = W.QSpinBox()
         for control in (self.slider, self.cut):
@@ -190,6 +205,9 @@ class QWPAlignTab(W.QWidget):
             text = f"ON / OFF 각 {get('shots'):,}회 · 총 {get('shots')*2:,}회 · {order}"
         else:
             text = f"목표 {get('goal'):,}회 · 최대 {get('max_attempts'):,}회 시도"
+            if self.reference_button is not None:
+                pulses = decay_reference.trials({k: get(k) for k in ('max_attempts','batch_trials','wo_cooling_number')})
+                self.reference_button.setText(f'기존 Decay 1배치 ({pulses:,}회)')
         counts = self.mapping.qwp_counts
         detectors = 'Decay PMT 1개'
         if counts['decay_pmt_count'][0].currentData() == 2:
@@ -248,21 +266,31 @@ class QWPAlignTab(W.QWidget):
         running = self.own_handle is not None and not self.own_handle.done.is_set()
         self.run.setEnabled(not running and w.ps is not None and not w.connection_error and not w._closing
                             and not getattr(w, '_disconnecting', False))
+        if self.reference_button is not None:
+            self.reference_button.setEnabled(self.run.isEnabled())
         self.stop.setEnabled(running)
         self.settings_panel.setEnabled(not running)
         self.directory.setEnabled(not running)
         self.open_button.setEnabled(not running)
 
     def start(self):
+        self._start(False)
+
+    def start_reference(self):
+        self._start(True)
+
+    def _start(self, reference):
         try:
             if not self.directory.text().strip():
                 raise ValueError('저장 폴더를 선택하세요.')
             c = config.validate(self.value())
-            handle = self.api.run_qwp_align(self.chamber, self.mode, settings=c, directory=self.directory.text())
+            handle = self.api.run_qwp_align(self.chamber, self.mode, settings=c, directory=self.directory.text(),
+                                            decay_reference=reference)
             if handle.done.is_set() and handle.error:
                 raise handle.error
             self.own_handle = handle
-            self.show_data(handle.request_id, c, analysis.empty(c), 'Starting')
+            data = decay_reference.empty(c) if reference else analysis.empty(c)
+            self.show_data(handle.request_id, c, data, 'Starting')
         except Exception as exc:
             self.status.setText(str(exc))
         self.controls()
@@ -287,11 +315,13 @@ class QWPAlignTab(W.QWidget):
     def show_data(self, run_id, c, data, status):
         if run_id != self.run_id:
             self.run_id = run_id
-            key = analysis.threshold_key(c)
+            reference = 'decay_histograms' in data
+            key = analysis.threshold_key(c, data)
+            self.cut_label.setText('분석 · Decay 시작 bin' if self.mw or reference else '분석 · Bright ≥')
             with QtCore.QSignalBlocker(self.source):
                 self.source.setCurrentIndex(0)
-                self.source.setVisible(c['decay_pmt_count' if self.mw else 'readout_pmt_count'] == 2)
-            low, high = ((c['SIGNAL_THRESHOLD'], c['MAX_TIME_DIFFERENCE']-1) if self.mw
+                self.source.setVisible(not reference and c['decay_pmt_count' if self.mw else 'readout_pmt_count'] == 2)
+            low, high = ((c.get('SIGNAL_THRESHOLD',0), c['MAX_TIME_DIFFERENCE']-1) if self.mw or reference
                          else (0,65535*c['readout_pmt_count']))
             for widget in (self.slider, self.cut):
                 with QtCore.QSignalBlocker(widget):
@@ -309,16 +339,17 @@ class QWPAlignTab(W.QWidget):
         if not self.display:
             return
         c, data = self.display
+        decay = self.mw or 'decay_histograms' in data
         data = analysis.channel_view(data, self.source.currentData())
         cut = self.cut.value()
         self.summary.setText(analysis.summary_text(data, analysis.summarize(data, cut)))
         with QtCore.QSignalBlocker(self.slider):
-            if not self.mw:
+            if not decay:
                 peak = max(map(int, data['histogram']), default=0)
                 self.slider.setMaximum(min(self.cut.maximum(), max(12, peak+2, c['N_threshold'], cut)))
             self.slider.setValue(cut)
-        self.cut_note.setText((f'{cut*config.BIN_NS:g} ns · ' if self.mw else '') +
-                              f"원 설정 {c[analysis.threshold_key(c)]}")
+        self.cut_note.setText((f'{cut*config.BIN_NS:g} ns · ' if decay else '') +
+                              f"원 설정 {c[analysis.threshold_key(c, data)]}")
         if not self.redraw_timer.isActive():
             self.redraw_timer.start(75)
 

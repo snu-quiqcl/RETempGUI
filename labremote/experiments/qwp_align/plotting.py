@@ -11,6 +11,21 @@ def draw(figure, c, data, threshold, source=None):
     stats = summarize(data, threshold)
     figure.clear()
     inputs = 'Decay PMT1' if c['decay_pmt_count'] == 1 else 'Decay PMT1 or PMT2'
+    if 'decay_histograms' in data:
+        ax = figure.add_subplot(111)
+        edges = [k*BIN_NS for k in range(c['MAX_TIME_DIFFERENCE']+1)]
+        for i, hist in enumerate(data['decay_histograms']):
+            ax.stairs(hist, edges, baseline=None, color=(BLUE, ORANGE)[i], lw=1.7,
+                      label=f"PMT{i+1}   {stats['decay_channels'][i]:,} decay counts")
+        ax.axvline(threshold*BIN_NS, ls=':', color='0.3', label=f'Decay ≥ {threshold*BIN_NS:g} ns')
+        ax.set(xlim=(0, edges[-1]), xlabel='PMT − SYNC (ns)', ylabel='Counts / 1.25 ns bin',
+               title=f"EA   |   171 Decay reference   |   {data['attempts']:,} trials")
+        ax.set_ylim(bottom=0, top=max(1, ax.get_ylim()[1]))
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.grid(axis='y', alpha=.22)
+        ax.legend()
+        figure.tight_layout()
+        return
     if c['mode'] == 'mw_decay':
         if c['decay_pmt_count'] == 2:
             inputs = 'Decay ' + (source.upper() if source else 'PMT1 + PMT2 (photons)')

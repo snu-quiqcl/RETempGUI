@@ -16,7 +16,7 @@ from labremote.runtime.json_storage import save_json
 from labremote.runtime.queue_archive import active as queue_active
 from labremote.runtime.storage_paths import compact_run_folder
 from labremote.runtime.workflow_runner import WorkflowTask
-from . import acquisition, analysis, config
+from . import acquisition, analysis, config, decay_reference as reference
 
 
 def now():
@@ -30,30 +30,36 @@ class QWPAlignRunner(WorkflowTask):
         self.exclusive_fpga = True
         self.results = {}
 
-    def start(self, chamber, mode, *, settings=None, settings_file=None, directory=None, parent=None):
+    def start(self, chamber, mode, *, settings=None, settings_file=None, directory=None, parent=None,
+              decay_reference=False):
         if settings is not None and settings_file is not None:
             raise ValueError('Choose settings or settings_file')
         c = (config.load(chamber, mode, settings_file) if settings is None
              else config.validate(settings, chamber, mode))
+        ref = reference.settings(c) if decay_reference else None
         join_completed((self.worker,))
         dest = tab_data_directory(directory, 'qwp_align', chamber, mode)
-        return self.launch(self._execute, (self.worker,), dict(settings=c, directory=str(dest)), parent)
+        return self.launch(self._execute, (self.worker,), dict(settings=c, directory=str(dest), reference=ref), parent)
 
     def _execute(self):
         c = self.settings['settings']
         chamber, mode = c['chamber'], c['mode']
         run_id = self.handle.request_id
-        name = f"{datetime.now():%Y%m%d_%H%M%S}_QWP_{chamber}_{mode}_{run_id}"
+        ref = self.settings['reference']
+        kind = 'decay_reference' if ref is not None else mode
+        name = f"{datetime.now():%Y%m%d_%H%M%S}_QWP_{chamber}_{kind}_{run_id}"
         folder = compact_run_folder(Path(self.settings['directory']) / name)
         folder.mkdir(parents=True, exist_ok=queue_active())
         write_snapshot(folder)
-        data = analysis.empty(c)
+        data = reference.empty(c) if ref is not None else analysis.empty(c)
         started = time.monotonic()
         report = dict(schema_version=1, experiment='qwp_align', run_id=run_id, chamber=chamber, mode=mode,
                       status='running', fpga=self.worker.name, folder=str(folder), started_at=now(),
                       clock_ns=10, bin_ns=config.BIN_NS, microwave_control='external frequency and power',
                       angle_deg=c['angle_deg'], completed_batches=0, error='')
-        threshold = c[analysis.threshold_key(c)]
+        if ref is not None:
+            report['decay_reference'] = ref
+        threshold = c[analysis.threshold_key(c, data)]
 
         def checkpoint():
             done, total = analysis.progress(c, data)
@@ -61,7 +67,7 @@ class QWPAlignRunner(WorkflowTask):
                           elapsed_s=time.monotonic()-started, summary=analysis.summarize(data, threshold))
             save_json(folder/'results.json', dict(report, settings=c, data=data))
 
-        self.publish(chamber=chamber, mode=mode, settings=c, phase='Starting', folder=str(folder))
+        self.publish(chamber=chamber, mode=mode, settings=c, phase='Starting', folder=str(folder), live=data)
         checkpoint()
         error = None
         try:
@@ -73,7 +79,7 @@ class QWPAlignRunner(WorkflowTask):
                 raw = csv.writer(raw_file)
                 raw.writerow(['batch','row','word0','word1','word2','tag','malformed'])
                 batches = stream('batches.jsonl')
-                if mode == 'readout':
+                if mode == 'readout' and ref is None:
                     event_file = stream('events.csv')
                     events = csv.writer(event_file)
                     if config.dual_event(c):
@@ -91,7 +97,7 @@ class QWPAlignRunner(WorkflowTask):
                     raw_file.flush()
 
                 def on_batch(index, batch, elapsed):
-                    if mode == 'readout':
+                    if mode == 'readout' and ref is None:
                         for event in batch['events']:
                             shot, dt1, dt2, first, second = analysis.event_parts(event)
                             count = first + second
@@ -110,7 +116,7 @@ class QWPAlignRunner(WorkflowTask):
 
                 self.call(DeviceAPI(self.worker, group=self.group)._submit(
                     'QWP_ALIGN_ACQUIRE', lambda w: acquisition.run(
-                        w.raw_device.controller, c, Cancellation(), on_raw, on_batch)))
+                        w.raw_device.controller, c, Cancellation(), on_raw, on_batch, reference=ref)))
         except Exception as exc:
             error = exc
         try:

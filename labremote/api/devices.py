@@ -641,9 +641,11 @@ class FPGAAPI(DeviceAPI):
 
     def stop_decay(self):return self._stop_task(self.worker.decay_runner)
 
-    def run_qwp_align(self, chamber, mode, *, settings=None, settings_file=None, directory=None):
+    def run_qwp_align(self, chamber, mode, *, settings=None, settings_file=None, directory=None,
+                      decay_reference=False):
         return self._start_task(self.worker.qwp_align_runner, chamber, mode, settings=settings,
-                                settings_file=settings_file, directory=directory, parent=self.group)
+                                settings_file=settings_file, directory=directory, parent=self.group,
+                                decay_reference=decay_reference)
 
     def stop_qwp_align(self):
         return self._stop_task(self.worker.qwp_align_runner)
