@@ -1,5 +1,6 @@
-"""One unmodified 171 Decay batch through the EA QWP transport and display."""
+"""EA 171 Decay comparison with a measured stopwatch SYNC total."""
 from labremote.experiments.decay import config as decay_config
+from .sequence import READOUT_TAG
 
 
 def trials(c):
@@ -30,23 +31,31 @@ def empty(c):
 
 def validate(c, data):
     n = data['attempts']
+    # Old comparison archives contained only histograms, never a SYNC total.
+    sync = data['valid_sync']
     hist = data['decay_histograms']
     if ((c['chamber'], c['mode']) != ('EA', 'readout') or not trials(c)
-            or type(n) is not int or n not in (0, trials(c)) or data['valid_sync'] is not None
+            or type(n) is not int or n not in (0, trials(c))
+            or (sync is not None and (type(sync) is not int or not 0 <= sync <= n))
             or not isinstance(hist, list) or len(hist) != c['decay_pmt_count']
             or any(not isinstance(row, list) or len(row) != c['MAX_TIME_DIFFERENCE']
-                   or any(type(v) is not int or v < 0 for v in row) or sum(row) > n for row in hist)):
+                   or any(type(v) is not int or v < 0 for v in row)
+                   or sum(row) > (n if sync is None else sync) for row in hist)):
         raise ValueError('Invalid EA Decay reference histogram or trial count')
 
 
 def decode(c, rows):
     bins = c['MAX_TIME_DIFFERENCE']
-    if (len(rows) != c['decay_pmt_count']*bins//3
-            or any(not isinstance(r, (list, tuple)) or len(r) != 4 or r[3] != 100
+    if (len(rows) != 1 + c['decay_pmt_count']*bins//3
+            or any(not isinstance(r, (list, tuple)) or len(r) != 4
                    or any(type(v) is not int or not 0 <= v <= 65535 for v in r) for r in rows)):
         raise ValueError('Invalid EA Decay reference FIFO length, value or tag')
-    flat = [v for r in rows for v in r[:3]]
-    data = dict(attempts=trials(c), valid_sync=None,
+    attempts, hits, sync, tag = rows[0]
+    if (tag != READOUT_TAG or hits != 0 or attempts != trials(c)
+            or any(row[3] != 100 for row in rows[1:])):
+        raise ValueError('Invalid EA Decay reference totals or histogram tag')
+    flat = [v for r in rows[1:] for v in r[:3]]
+    data = dict(attempts=attempts, valid_sync=sync,
                 decay_histograms=[flat[i:i+bins] for i in range(0, len(flat), bins)])
     validate(c, data)
     return data
@@ -59,14 +68,18 @@ def summarize(data, cut):
                 fifo_counts=sum(map(sum, hist)))
 
 
+def sync_text(data):
+    n, sync = data['attempts'], data['valid_sync']
+    if not n:
+        return 'SYNC · 완료된 배치 없음'
+    if sync is None:
+        return 'SYNC · 이전 결과에 검출 횟수 기록 없음'
+    return f'SYNC 검출 {sync:,} / {n:,}회 ({sync/n:.2%}) · 미검출 {n-sync:,}회'
+
+
 def summary_text(data, stats):
-    lines = [f"기존 Decay · {data['attempts']:,}회 시도 · FIFO 합계 {stats['fifo_counts']:,} counts"]
+    lines = [f"기존 Decay · {data['attempts']:,}회 시도 · FIFO 합계 {stats['fifo_counts']:,} counts",
+             sync_text(data)]
     for i, (prompt, decay) in enumerate(zip(stats['prompt_channels'], stats['decay_channels']), 1):
         lines.append(f'PMT{i}   시작 bin 미만 {prompt:,}   ·   Decay {decay:,}')
-    if not data['attempts']:
-        lines.append('완료된 배치 없음')
-    elif stats['fifo_counts']:
-        lines.append('SYNC 검출 확인 · 원본 Decay는 SYNC 총횟수를 전송하지 않습니다.')
-    else:
-        lines.append('유효한 PMT − SYNC 기록 없음 · SYNC 수신 여부 미확인')
     return '\n'.join(lines)

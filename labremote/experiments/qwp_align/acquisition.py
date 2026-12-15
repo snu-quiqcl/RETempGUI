@@ -3,7 +3,6 @@ import threading
 import time
 
 from labremote.runtime.errors import AcquisitionTimeout, OperationCancelled
-from labremote.experiments.decay import sequence as decay_sequence
 from . import analysis, decay_reference
 from . import sequence as seq
 from .config import dual_event
@@ -142,7 +141,7 @@ def run(controller, c, cancelled, on_raw, on_batch, *, reference=None):
         while True:
             check()
             if reference is not None:
-                maximum = c['decay_pmt_count'] * c['MAX_TIME_DIFFERENCE'] // 3
+                maximum = 1 + c['decay_pmt_count'] * c['MAX_TIME_DIFFERENCE'] // 3
             elif mw:
                 batch = next(batches, None)
                 if batch is None:
@@ -163,7 +162,7 @@ def run(controller, c, cancelled, on_raw, on_batch, *, reference=None):
                     raise ValueError('QWP FIFO flush failed')
                 stale -= size
             if reference is not None:
-                decay_sequence.build_program(reference).program(show=False, target=d)
+                seq.build_reference(c, reference).program(show=False, target=d)
             elif batch != uploaded:
                 seq.build_program(c, batch).program(show=False, target=d)
                 uploaded = batch

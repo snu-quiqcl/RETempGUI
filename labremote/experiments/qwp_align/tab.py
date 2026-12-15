@@ -101,7 +101,7 @@ class QWPAlignTab(W.QWidget):
         else:
             note = 'MW OFF · 유효 Decay만 재냉각 전 형광 판독 · Dark = 0, Bright = 1'
             if chamber == 'EA':
-                note = 'Run · ' + note + '\n기존 Decay · 형광 판독 없이 PMT별 시간 히스토그램만 측정'
+                note = 'Run · ' + note + '\n기존 Decay · 형광 판독 없이 PMT별 시간 히스토그램과 SYNC 검출 수 측정'
         right.addWidget(label(note))
         row = FlowLayout()
         right.addLayout(row)
@@ -109,11 +109,13 @@ class QWPAlignTab(W.QWidget):
         row.addWidget(self.run)
         self.run.clicked.connect(self.start)
         self.reference_button = None
+        self._sync_results = {}
+        self._comparison = ''
         if (chamber, mode) == ('EA', 'readout'):
             self.reference_button = W.QPushButton('기존 Decay 1배치')
             self.reference_button.setToolTip(
                 '현재 Decay PMT와 타이밍으로 기존 171 Decay 시퀀서를 실행합니다.\n'
-                '완전한 냉각 그룹만 실행하고 0번 bin부터 수집합니다. 형광 판독과 SYNC 총횟수 집계는 없습니다.')
+                '완전한 냉각 그룹만 실행하고 0번 bin부터 수집합니다. SYNC 횟수는 Run과 같은 방식으로 집계합니다.')
             self.reference_button.clicked.connect(self.start_reference)
             row.addWidget(self.reference_button)
         self.stop = W.QPushButton('Stop / save partial')
@@ -312,7 +314,16 @@ class QWPAlignTab(W.QWidget):
             self.status.setText(str(state['error']))
         self.controls()
 
-    def show_data(self, run_id, c, data, status):
+    def show_data(self, run_id, c, data, status, *, archive=False):
+        self._comparison = ''
+        if self.reference_button is not None and not archive:
+            reference = 'decay_histograms' in data
+            prior = self._sync_results.get(not reference)
+            if prior and prior[0] == c and prior[1] == self.worker.profile:
+                name = 'Run' if reference else '기존 Decay'
+                self._comparison = f'직전 {name} · {prior[2]}'
+            if data['attempts'] and data['valid_sync'] is not None:
+                self._sync_results[reference] = (c, self.worker.profile, decay_reference.sync_text(data))
         if run_id != self.run_id:
             self.run_id = run_id
             reference = 'decay_histograms' in data
@@ -342,7 +353,9 @@ class QWPAlignTab(W.QWidget):
         decay = self.mw or 'decay_histograms' in data
         data = analysis.channel_view(data, self.source.currentData())
         cut = self.cut.value()
-        self.summary.setText(analysis.summary_text(data, analysis.summarize(data, cut)))
+        text = analysis.summary_text(data, analysis.summarize(data, cut),
+                                     ea_readout=self.reference_button is not None)
+        self.summary.setText(text + ('\n' + self._comparison if self._comparison else ''))
         with QtCore.QSignalBlocker(self.slider):
             if not decay:
                 peak = max(map(int, data['histogram']), default=0)
@@ -371,6 +384,6 @@ class QWPAlignTab(W.QWidget):
             analysis.validate_result(c, data)
             self.run_id = None
             state = result.get('outcome', result['status'])
-            self.show_data(result['run_id'], c, data, state+' · '+filename)
+            self.show_data(result['run_id'], c, data, state+' · '+filename, archive=True)
         except Exception as exc:
             self.status.setText(str(exc))

@@ -46,12 +46,14 @@
 
 ### EA에서 기존 Decay와 비교
 
-**기존 Decay 1배치**를 누르면 EA Readout 화면의 핀과 시간 설정으로 기존 171 Decay 시퀀서를 한 번 실행합니다. Decay PMT가 1개면 `171_single`, 2개면 `171_dual`을 사용합니다. 시작 전후 정리, FPGA 통신, 파일 저장은 QWP 경로를 그대로 거칩니다. **Run EA Decay Readout**은 기존 형광 판독 실험을 실행합니다.
+**Run EA Decay Readout**과 **기존 Decay 1배치**는 초기화부터 SYNC 판정까지 같은 171 Decay 명령을 사용합니다. Decay PMT가 1개면 `171_single`, 2개면 `171_dual`입니다. SYNC Stopwatch의 검출 플래그가 켜진 시행을 PMT 조건 검사 전에 한 번씩 셉니다. 두 버튼 모두 SYNC 검출 수, 시도 수, 검출률과 미검출 수를 표시합니다. 같은 FPGA와 같은 설정으로 두 버튼을 실행하면 직전 반대쪽 측정값도 함께 표시합니다.
+
+**Run EA Decay Readout**은 유효한 Decay가 잡히면 냉각 전에 형광을 판독합니다. **기존 Decay 1배치**는 다음과 같이 동작합니다.
 
 - 배치당 최대 펄스와 최대 광펄스 수 중 작은 값 안에서 완전한 냉각 그룹만 실행합니다. 버튼에 실제 예정 횟수가 표시됩니다. 목표 판독 수와 형광 판독 조건은 적용하지 않습니다.
 - 0번 bin부터 모든 PMT − SYNC 히스토그램을 수집합니다. 시작 bin을 움직이면 PMT별 Decay 집계가 바뀝니다. 두 채널이 동시에 검출되면 각 채널에 하나씩 기록됩니다.
-- FIFO 합계가 양수이면 적어도 한 번 SYNC를 검출했습니다. 합계가 0이면 SYNC 수신 여부를 판단할 수 없습니다. 원본 Decay는 SYNC 총횟수를 출력하지 않아 `valid_sync`는 `null`로 저장합니다.
-- 비교 결과 폴더는 `QWP_EA_decay_reference`로 구분합니다. `results.json`의 `decay_reference`에 실제 시퀀서 설정을, `raw_fifo.csv`에 태그 100의 원본 행을 남깁니다. 형광 이벤트 파일은 생성하지 않습니다.
+- FIFO 합계는 각 PMT의 히스토그램 합입니다. PMT가 검출되지 않은 시행도 SYNC는 별도로 집계합니다. SYNC 횟수가 저장되지 않았던 이전 비교 결과는 기록 없음으로 표시합니다.
+- 비교 결과 폴더는 `QWP_EA_decay_reference`로 구분합니다. `results.json`의 `decay_reference`에 시퀀서 설정을 저장합니다. `raw_fifo.csv`에는 태그 115의 집계 행(시도 수, 형광 판독 0회, SYNC 수)과 태그 100의 히스토그램 행이 남습니다. 형광 이벤트 파일은 생성하지 않습니다.
 
 ## 저장과 분석
 

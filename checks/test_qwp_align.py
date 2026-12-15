@@ -123,30 +123,100 @@ class SequenceTests(unittest.TestCase):
             self.assertEqual(ref['roles']['SYNC'],c['roles']['SYNC'])
             self.assertNotIn('MW',ref['roles'])
             self.assertNotIn('READOUT',ref['roles'])
-            p = decay_sequence.build_program(ref)
-            rows, _, count = simulate(c, p, [(69,0),((70,71),0),('no_sync',0),(None,0),(101,0),(102,0)])
+            pulses = [(69,0),((70,71),0),('no_sync',0),(None,0),(101,0),(102,0)]
+            original, _, _ = simulate(c,decay_sequence.build_program(ref),pulses)
+            p = sequence.build_reference(c,ref)
+            rows, _, count = simulate(c,p,pulses)
+            self.assertEqual(rows[1:], original)
+            self.assertEqual(rows[0],[6,0,5,115])
             self.assertEqual(count,6)
             data = decay_reference.decode(c,rows)
             stats = analysis.summarize(data,70)
             self.assertEqual(stats['decay_channels'],[2,1][:n])
             self.assertEqual(stats['prompt_channels'],[1,0][:n])
-            self.assertIsNone(data['valid_sync'])
+            self.assertEqual(data['valid_sync'],5)
             self.assertEqual(analysis.progress(c,data),(6,6))
-            self.assertIn('SYNC 검출 확인', analysis.summary_text(data,stats))
+            self.assertIn('SYNC 검출 5 / 6회 (83.33%) · 미검출 1회', analysis.summary_text(data,stats))
+            legacy = dict(data,valid_sync=None)
+            analysis.validate_result(c,legacy)
+            self.assertIn('검출 횟수 기록 없음',analysis.summary_text(legacy,stats))
+            with self.assertRaises(ValueError):
+                decay_reference.decode(c,original)
+            with self.assertRaises(ValueError):
+                decay_reference.decode(c,[[6,0,0,115]]+original)
             with self.assertRaises(ValueError):
                 decay_reference.decode(c,rows[:-1])
             rows[-1][3] = 115
             with self.assertRaises(ValueError):
                 decay_reference.decode(c,rows)
-            empty = decay_reference.decode(c,[[0,0,0,100]]*len(rows))
-            self.assertIn('SYNC 수신 여부 미확인',analysis.summary_text(empty,analysis.summarize(empty,70)))
-            empty['valid_sync'] = 0
+            empty = decay_reference.decode(c,[[6,0,0,115]]+[[0,0,0,100]]*len(original))
+            self.assertIn('미검출 6회',analysis.summary_text(empty,analysis.summarize(empty,70)))
+            empty['valid_sync'] = 7
             with self.assertRaises(ValueError):
                 analysis.validate_result(c,empty)
         for c in (settings('mw_decay'), settings('readout','EC'),
                   settings('readout',batch_trials=4,wo_cooling_number=5)):
             with self.assertRaises(ValueError):
                 decay_reference.settings(c)
+
+    def test_ea_readout_matches_decay_bytes_including_sync_branch(self):
+        def upload(program):
+            target = Mock()
+            program.program(show=False, target=target)
+            return [call.args for call in target.load_prog.call_args_list]
+
+        for decay in (1, 2):
+            for readout in (1, 2):
+                for aux in (False, True):
+                    with self.subTest(decay=decay, readout=readout, aux=aux):
+                        c = two_pmts('readout', decay=decay, readout=readout,
+                                     waiting_time_for_AOM_off=30, waiting_time_for_AOM_on=50,
+                                     waiting_time_for_stopwatch=21, wo_cooling_number=3,
+                                     batch_trials=11, max_attempts=11, goal=4)
+                        if not aux:
+                            c['roles'].update(AUX1=None, AUX2=None)
+                        original = decay_sequence.build_program(decay_reference.settings(c))
+                        batch = sequence.readout_batch(c,0,0)
+                        program = sequence.build_program(c,batch)
+                        end = next(row[0]+1 for row in original.program_list if row[1]=='beqi')
+                        self.assertEqual(upload(program)[:end],upload(original)[:end])
+                        comparison = sequence.build_reference(c,decay_reference.settings(c))
+                        self.assertEqual(upload(comparison)[:end+1],upload(program)[:end+1])
+                        self.assertEqual(program.decide_init[0], original.decide_init[0])
+                        self.assertEqual(program.program_list[end-1][2:6],
+                                         [2,0,0,1 << sequence.hardware(c).SYNC_stopwatch_stopped_TLI])
+                        self.assertEqual(program.program_list[program.decide_init[0]+1][1:5],
+                                         ['waiti',0,0,c['waiting_time_for_AOM_on']-3])
+                        # Dirty registers at entry and a partial last cooling group.
+                        rows, _, n = simulate(c,program,[('no_sync',0)]*11)
+                        self.assertEqual((n,rows),(11,[[11,0,0,115]]))
+
+    def test_ea_readout_50000_sync_and_one_gate_per_valid_trial(self):
+        c = two_pmts('readout', batch_trials=50000, max_attempts=50000,
+                     wo_cooling_number=10, DECAY_THRESHOLD=70, MAX_TIME_DIFFERENCE=120)
+        c['roles'].update(READOUT=c['roles']['PMT1'], READOUT2=c['roles']['PMT2'])
+        batch = sequence.readout_batch(c,0,0)
+        program = sequence.build_program(c,batch)
+        pulses = [(None,0)]*49997 + [((69,120),0), ((70,119),(3,4)), ((None,82),(2,0))]
+        rows, _, n = simulate(c,program,pulses,trace=False)
+        self.assertEqual(n,50000)
+        self.assertEqual(rows[-1],[50000,2,50000,115])
+        self.assertEqual(acquisition.decode(c,batch,rows)['events'],
+                         [(49999,70,119,3,4),(50000,None,82,2,0)])
+
+        # No cooling, new trigger or initialization between coincidence and readout.
+        c['goal'] = 1
+        batch = sequence.readout_batch(c,0,0)
+        rows, events, n = simulate(c,sequence.build_program(c,batch),[('no_sync',0),((70,71),(0,1))])
+        self.assertEqual((n,rows[-1]),(2,[2,1,1,115]))
+        h = sequence.hardware(c)
+        trigger = max(i for i,e in enumerate(events) if e[3] & (1 << h.TRIG_out))
+        gate, = [i for i,e in enumerate(events) if e[1]=='Readout']
+        self.assertGreater(gate,trigger)
+        self.assertTrue(all(not e[3] & (1 << h.AOM_out) for e in events[trigger:gate]))
+        self.assertEqual(events[gate][3] & ((1<<h.EOM_7G1_out)|(1<<h.EOM_7G2_out)|(1<<h.EOM_2G_out)),0)
+        self.assertTrue(events[gate][4])
+        self.assertFalse(events[gate+1][4])
 
     def test_dual_mw_counts_and_reanalysis(self):
         for block, limit in ((2,8),(4,3),(0,8)):
@@ -472,13 +542,14 @@ class PipelineTests(unittest.TestCase):
         self.assertIn('10회',v.reference_button.text())
         with m.scope(PROFILE,'decay'):
             expected = Mock()
-            decay_sequence.build_program(decay_reference.settings(c)).program(show=False,target=expected)
+            sequence.build_reference(c,decay_reference.settings(c)).program(show=False,target=expected)
         self.device.load_prog = Mock()
         def send_reference():
             self.device.starts += 1
             self.device.rows = [[0,0,0,100] for _ in range(68)]
             self.device.rows[23] = [1,2,3,100]
             self.device.rows[34+24] = [4,0,0,100]
+            self.device.rows.insert(0,[10,0,8,115])
         self.device.start_sequencer = send_reference
         v.reference_button.click()
         self.assertIsNotNone(v.own_handle,v.status.text())
@@ -490,6 +561,8 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.device.starts,1)
         self.assertEqual(self.device.load_prog.call_args_list,expected.load_prog.call_args_list)
         self.assertEqual(report['summary']['decay_channels'],[5,4])
+        self.assertEqual(report['summary']['valid_sync'],8)
+        self.assertEqual(report['summary']['missed_sync'],2)
         self.assertEqual(report['decay_reference']['mode'],'171_dual')
         folder = Path(report['folder'])
         self.assertFalse((folder/'events.csv').exists())
@@ -499,7 +572,7 @@ class PipelineTests(unittest.TestCase):
         with patch.object(W.QFileDialog,'getOpenFileName',return_value=(str(file),'')):
             v.open_result()
         self.assertIn('FIFO 합계 10',v.summary.text())
-        self.assertIn('SYNC 검출 확인',v.summary.text())
+        self.assertIn('SYNC 검출 8 / 10회 (80.00%) · 미검출 2회',v.summary.text())
         self.assertTrue(v.source.isHidden())
         v.cut.setValue(72)
         self.assertIn('Decay 0',v.summary.text())
@@ -511,6 +584,9 @@ class PipelineTests(unittest.TestCase):
         report = v.own_handle.wait(15)
         APP.processEvents()
         self.assertNotIn('decay_reference',report)
+        v.result_updates.flush()
+        self.assertIn('SYNC 검출 1 / 1회 (100.00%)',v.summary.text())
+        self.assertIn('직전 기존 Decay · SYNC 검출 8 / 10회',v.summary.text())
         self.assertEqual(report['summary']['p1'],1.)
         self.assertEqual(v.cut.value(),c['N_threshold'])
         self.assertFalse(v.source.isHidden())

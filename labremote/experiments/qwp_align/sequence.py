@@ -3,6 +3,7 @@ from typing import NamedTuple
 
 from labremote.devices.fpga.mapping import OUTPUTS, hd
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram, reg
+from labremote.experiments.decay import sequence as decay_sequence
 from labremote.experiments.decay.config import hardware as decay_hardware, set_auxiliary
 from .config import MAX_PAIRED_EVENTS, dual_event, max_events
 
@@ -126,6 +127,139 @@ def _dual_histogram(s, prefix, delays, pointer, value, index, low, width, done):
     increment(first, 2)
 
 
+def _fluorescence(s, c, h, cooling, label, shot, dt, dt2, photons, photons2):
+    # The stopwatch values and accepted delays are in registers before reset.
+    enables = counter_bits(c, 'enable')
+    setattr(s, label, s.trigger_out(counter_bits(c, 'reset')))
+    s.set_output_port(hd.counter_control_port, [(bit, 1) for bit in enables])
+    s.set_output_port(h.external_control_port, [(h.AOM_out, 1)], 'Readout')
+    s.wait_n_clocks(c['T_DET'])
+    s.set_output_port(hd.counter_control_port, [(bit, 0) for bit in enables])
+    for dest, source in zip((photons, photons2), counter_bits(c, 'result')):
+        s.read_counter(dest, source)
+    s.set_output_port(h.external_control_port, cooling, 'Cooling after readout')
+    if dual_event(c):
+        s.write_to_fifo(shot, dt, dt2, DELAY_TAG)
+        s.write_to_fifo(shot, photons, photons2, COUNTS_TAG)
+    else:
+        s.write_to_fifo(shot, dt, photons, EVENT_TAG)
+
+
+def _ea_decay_prefix(settings, h):
+    """Both buttons use Decay itself through SYNC, including its miss address."""
+    original = decay_sequence.build_program(settings)
+    branch = next(row for row in original.program_list
+                  if row[1] == 'beqi' and row[6] == 'decide_init')
+    if branch[2:6] != [2, 0, 0, 1 << h.SYNC_stopwatch_stopped_TLI]:
+        raise ValueError('Unexpected 171 Decay SYNC branch')
+    s = SequencerProgram()
+    s.program_list.extend(original.program_list[:branch[0]+1])
+    # Retain only labels belonging to the copied instructions.
+    for name in ('memory_initialization', 'cooling', 'init', 'trial'):
+        setattr(s, name, getattr(original, name))
+
+    # The original RAM pointer is cleared after RAM initialization and is not
+    # needed again until the histogram transfer. A missed SYNC skips this add.
+    valid_sync = reg[6 if settings['mode'] == '171_dual' else 10]
+    s.add(valid_sync, valid_sync, 1)
+    return original, s, valid_sync
+
+
+def _ea_readout(c, batch, h):
+    dual = c['decay_pmt_count'] == 2
+    original, s, valid_sync = _ea_decay_prefix(dict(
+        c, mode='171_dual' if dual else '171_single', SIGNAL_THRESHOLD=0,
+        run_number=1, outer_loop_in_fpga=1), h)
+    # Decay has already zeroed the run, group and outer-loop registers.
+    shot, group = reg[0], reg[12 if dual else 17]
+    hits = reg[11 if dual else 16]
+    flags, sync, pmt1, pmt2 = reg[2:6]
+    dt, dt2 = reg[13 if dual else 18], reg[14]
+    photons, photons2 = reg[8], reg[9]
+    low, high = c['DECAY_THRESHOLD'], c['MAX_TIME_DIFFERENCE']
+    if dual:
+        _gate_delay(s, 'check_pmt2', flags, h.PMT1_stopwatch_stopped_TLI,
+                    pmt1, sync, dt, low, high)
+
+    # The last detector either authorizes readout directly or falls back to PMT1.
+    bit = h.PMT2_stopwatch_stopped_TLI if dual else h.PMT1_stopwatch_stopped_TLI
+    stamp, delay = (pmt2, dt2) if dual else (pmt1, dt)
+    miss = 'no_pmt2' if dual else 'decide_init'
+    s.branch_if_equal_with_mask(miss, flags, 0, 1 << bit)
+    s.branch_if_less_than(miss, stamp, sync)
+    s.subtract(delay, stamp, sync)
+    s.branch_if_less_than(miss, delay, low)
+    s.branch_if_less_than('hit', delay, high)
+    if dual:
+        s.no_pmt2 = s.load_immediate(dt2, NO_CLICK)
+        s.branch_if_less_than('hit', dt, high)
+
+    # Keep even the encoded no-SYNC destination identical to the original.
+    if len(s.program_list) > original.decide_init[0]:
+        raise ValueError('EA readout gate exceeds the 171 Decay branch span')
+    while len(s.program_list) < original.decide_init[0]:
+        s.nop()
+    cooling = [(h.EOM_7G1_out, 1), (h.EOM_7G2_out, 1), (h.AOM_out, 1)]
+    s.decide_init = s.set_output_port(h.external_control_port, cooling, 'Short cooling')
+    s.wait_n_clocks(c['waiting_time_for_AOM_on'] - 3)
+    s.add(shot, shot, 1)
+    s.branch_if_equal('end', shot, batch.pulses)
+    s.add(group, group, 1)
+    s.branch_if_less_than('init', group, c['wo_cooling_number'])
+    s.again = s.load_immediate(group, 0)
+    s.jump('cooling')
+
+    # One fluorescence gate per accepted trial, including simultaneous clicks.
+    s.hit = s.add(shot, shot, 1)
+    if not dual and dual_event(c):
+        s.load_immediate(dt2, NO_CLICK)
+    if dual and c['readout_pmt_count'] == 1:
+        s.load_immediate(photons2, 0)
+    _fluorescence(s, c, h, cooling, 'readout', shot, dt, dt2, photons, photons2)
+    s.add(hits, hits, 1)
+    s.branch_if_equal('end', hits, batch.event_limit)
+    s.branch_if_less_than('again', shot, batch.pulses)
+    s.end = s.write_to_fifo(shot, hits, valid_sync, READOUT_TAG)
+    s.stop()
+    return s
+
+
+def build_reference(c, reference):
+    """Keep Decay's original PMT, histogram, cooling and transfer loops."""
+    if (c['chamber'], c['mode']) != ('EA', 'readout'):
+        raise ValueError('Decay reference requires EA Readout')
+    original, s, valid_sync = _ea_decay_prefix(reference, hardware(c))
+    rows = original.program_list
+    start = len(s.program_list) - 1  # first original instruction after SYNC
+    cut = original.store_PMT1[0]
+    transfer = original.transfer_statistics[0]
+    shot = reg[11 if c['decay_pmt_count'] == 2 else 16]
+    # At a zero acquisition threshold, unsigned dt < 0 can never be true.
+    # Omit that one comparison to make room for the SYNC add without moving
+    # decide_init. Retarget store_PMT1 to the following RAM load.
+    if (rows[cut][1] != 'blti' or rows[cut][3:5] != [0, 0]
+            or rows[cut+1][1] != 'load_word' or reference['outer_loop_in_fpga'] != 1
+            or [r[1] for r in rows[transfer-3:transfer]] != ['addi','loadi','blti']):
+        raise ValueError('Unexpected 171 Decay comparison layout')
+    original.store_PMT1 = rows[cut+1]
+    after_cooling = original.decide_init[0] + 1
+    s.program_list.extend(rows[start:cut])
+    s.program_list.extend(rows[cut+1:after_cooling])
+    # A reference has one FPGA outer loop. Its zeroed register can therefore
+    # count actual attempts at the common end of each trial instead.
+    s.add(shot, shot, 1)
+    s.program_list.extend(rows[after_cooling:transfer-3])
+    s.load_immediate(reg[1], 0)  # no fluorescence events
+    s.write_to_fifo(shot, reg[1], valid_sync, READOUT_TAG)
+    s.program_list.extend(rows[transfer:])
+    # Labels in this freshly built Decay instance point to the instruction
+    # objects. Keep those references when renumbering the modified tail.
+    original.program_list = s.program_list
+    for pc, row in enumerate(original.program_list):
+        row[0] = pc
+    return original
+
+
 def build_program(c, batch):
     h = hardware(c)
     s = SequencerProgram()
@@ -140,7 +274,8 @@ def build_program(c, batch):
     if readout:
         if batch.levels or batch.repeats != 1 or not 1 <= batch.event_limit <= max_events(c):
             raise ValueError('Invalid readout batch')
-        enables = counter_bits(c, 'enable')
+        if c['chamber'] == 'EA':
+            return _ea_readout(c, batch, h)
     elif batch.levels not in ((1, 0), (1,), (0,)) or (stream and batch.trials > MAX_PAIRED_EVENTS):
         raise ValueError('Invalid MW batch')
 
@@ -221,21 +356,7 @@ def build_program(c, batch):
             s.jump(miss)
 
         if readout:
-            # No cooling, initialization, host interaction or MW between click
-            # and fluorescence. Latch both timestamps before any counter reset.
-            setattr(s, prefix + '_hit', s.trigger_out(counter_bits(c, 'reset')))
-            s.set_output_port(hd.counter_control_port, [(bit, 1) for bit in enables])
-            s.set_output_port(h.external_control_port, [(h.AOM_out, 1)], 'Readout')
-            s.wait_n_clocks(c['T_DET'])
-            s.set_output_port(hd.counter_control_port, [(bit, 0) for bit in enables])
-            for dest, source in zip((photons, photons2), counter_bits(c, 'result')):
-                s.read_counter(dest, source)
-            s.set_output_port(h.external_control_port, cooling, 'Cooling after readout')
-            if dual_event(c):
-                s.write_to_fifo(shot, dt, dt2, DELAY_TAG)
-                s.write_to_fifo(shot, photons, photons2, COUNTS_TAG)
-            else:
-                s.write_to_fifo(shot, dt, photons, EVENT_TAG)
+            _fluorescence(s, c, h, cooling, prefix + '_hit', shot, dt, dt2, photons, photons2)
             s.add(hits, hits, 1)
             s.branch_if_equal(end, hits, batch.event_limit)
             s.branch_if_less_than(again, shot, batch.pulses)
