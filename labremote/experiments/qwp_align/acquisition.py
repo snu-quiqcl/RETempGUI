@@ -167,6 +167,8 @@ def run(controller, c, cancelled, on_raw, on_batch):
             check()
             started = time.monotonic()
             deadline = started + c['timeout_s']
+            if not mw:
+                d.auto_mode()
             d.start_sequencer()
             rows = []
             while True:
