@@ -8,7 +8,7 @@ from labremote.experiments.characterization.shared.config import read, save
 from labremote.configuration.paths import CONFIG_ROOT
 from labremote.devices.fpga.controller import hd, OUTPUTS
 from labremote.devices.fpga.auxiliary import resolve as resolve_aux, validate as validate_aux
-from labremote.experiments.entanglement.ion_guard import normalize, extra_time_s
+from labremote.experiments.entanglement.ion_guard import normalize as normalize_guard, extra_time_s
 
 ROOT = CONFIG_ROOT / 'operations/entanglement_no_mirror'
 FIELDS = [
@@ -37,6 +37,17 @@ FIELDS = [
 CLEANUP_LEVELS = dict(MW_A=0, MW_C=0,
     AOMA=1, AOMC=1, AOMB=1, AOMM=1, EOM_7GA1=1, EOM_7GA2=1,
     EOM_7GC1=1, EOM_7GC2=1, EOM_2GA=0, EOM_2GC=0, TRIG=0)
+
+READOUT_ORDERS = (('ea', 'ec'), ('ec', 'ea'))
+
+
+def normalize(c):
+    c = normalize_guard(c)
+    order = c.setdefault('readout_order', list(READOUT_ORDERS[0]))
+    if not isinstance(order, list) or tuple(order) not in READOUT_ORDERS:
+        raise ValueError('Expected EA → EC or EC → EA readout order')
+    return c
+
 
 def defaults():
     from labremote.configuration.default_profiles import read_default

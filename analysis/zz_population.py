@@ -182,8 +182,11 @@ def load_dataset(data_dir):
         if run_id in seen_ids:
             raise ValueError(f"Duplicate RE run_id: {run_id}")
         seen_ids.add(run_id)
-        if conf.get("fifo_protocol") not in (3, 4) or conf.get("readout_order") != ["ea", "ec"]:
-            raise ValueError(f"{path}: expected FIFO v3/v4 with EA, EC readout order")
+        protocol, order = conf.get("fifo_protocol"), conf.get("readout_order")
+        if not ((protocol in (3, 4) and order == ["ea", "ec"]) or
+                (protocol == 5 and order in (["ea", "ec"], ["ec", "ea"]) and
+                 order == settings.get("readout_order"))):
+            raise ValueError(f"{path}: inconsistent RE FIFO protocol or readout order")
         current_timing = (float(conf["stopwatch_bin_ns"]), int(settings["coincidence_half_window_bins"]),
                           settings["decay_lower_a"], settings["decay_lower_c"])
         if timing is not None and current_timing != timing:

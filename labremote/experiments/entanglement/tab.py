@@ -10,7 +10,7 @@ from labremote.ui.input_restore import bind_restore
 from labremote.api.devices import device_api
 from labremote.data_paths import tab_data_directory
 from labremote.experiments.entanglement import config
-from labremote.experiments.entanglement.plotting import EntanglementPlot, Accumulator
+from labremote.experiments.entanglement.plotting import EntanglementPlot, Accumulator, sync_text
 
 
 @bound_methods('entanglement', editor=True)
@@ -32,7 +32,7 @@ class EntanglementTab(QtWidgets.QWidget):
         scroll=QtWidgets.QScrollArea(); scroll.setWidgetResizable(True); scroll.setMinimumWidth(355); split.addWidget(scroll)
         self.settings_panel=QtWidgets.QWidget(); scroll.setWidget(self.settings_panel); form=QtWidgets.QFormLayout(self.settings_panel)
         from .parameters import add_fields
-        self.basis,self.fields,self.ion_check=add_fields(form,self.config_module)
+        self.basis,self.fields,self.ion_check,self.readout_order=add_fields(form,self.config_module)
         self.trial_note=QtWidgets.QLabel(); self.trial_note.setWordWrap(True); form.addRow(self.trial_note)
         self.phase_note=QtWidgets.QLabel(); self.phase_note.setWordWrap(True); form.addRow(self.phase_note)
         for box in self.fields.values():box.valueChanged.connect(self.update_trials)
@@ -42,6 +42,8 @@ class EntanglementTab(QtWidgets.QWidget):
         self.mapping=MappingEditor(worker,self.experiment,dict(basis='zz'),parent=self);form.addRow(self.mapping)
         self.basis.currentIndexChanged.connect(lambda:self.mapping.set_settings(dict(self.mapping.apply({}),basis=self.basis.currentData())))
         bind_restore(self.basis, changed=lambda:self.mapping.set_settings(dict(self.mapping.apply({}),basis=self.basis.currentData())))
+        if self.readout_order is not None:
+            bind_restore(self.readout_order, finished=self.update_trials)
         bind_restore(self.ion_check.enabled, changed=self.ion_check.refresh)
         for field in (self.basis,*self.fields.values(),self.ion_check.enabled,*self.ion_check.fields.values()):bind_restore(field, finished=self.update_trials)
         mapping_note=QtWidgets.QLabel(self.mapping_note)
@@ -94,13 +96,18 @@ class EntanglementTab(QtWidgets.QWidget):
         c=self.config_module.validate(c)
         self.mapping.set_settings(c)
         self.ion_check.populate(c['ion_check'])
+        if self.readout_order is not None:
+            self.readout_order.setCurrentIndex(self.config_module.READOUT_ORDERS.index(tuple(c['readout_order'])))
         for k,b in self.fields.items():b.setValue(c[k])
         self.basis.setCurrentIndex(self.basis.findData(c['basis'])); self.update_trials()
 
     def value(self):
-        return self.config_module.validate(self.mapping.apply(dict(schema_version=1,basis=self.basis.currentData(),**self.settings_tags,
+        settings=dict(schema_version=1,basis=self.basis.currentData(),**self.settings_tags,
             ion_check=self.ion_check.value(),
-            **{k:b.value() for k,b in self.fields.items()})))
+            **{k:b.value() for k,b in self.fields.items()})
+        if self.readout_order is not None:
+            settings['readout_order']=self.readout_order.currentData()
+        return self.config_module.validate(self.mapping.apply(settings))
 
     def load(self):
         path,_=QtWidgets.QFileDialog.getOpenFileName(self,'Load Entanglement settings',str(self.config_module.ROOT),'JSON (*.json)')
@@ -173,6 +180,7 @@ class EntanglementTab(QtWidgets.QWidget):
                 latest+='\n'+' / '.join(ion.upper()+': '+str(v['PMT1'])+' + '+str(v['PMT2']) for ion,v in last['state_counts_by_pmt'].items())
         self.metrics.setText(
             f"Attempts: {data['attempts']:,} · Heralds: {data['heralds']} · Exhausted batches: {m['exhausted_batches']}\n"
+            f"{sync_text(data)}\n"
             f"P(herald)/attempt={fmt('p_herald')} · p_PMTA={fmt('p_pmta')} · p_PMTC={fmt('p_pmtc')}\n"
             f"After-cutoff decay counts/attempt={fmt('decay_counts_per_attempt')} · Rate={fmt('decay_countrate')} counts/s (batch wall time)"+latest)
         self.metrics.setToolTip('Full 0..119 arrival histograms are preserved. Decay counts/rates/probabilities integrate from each channel cutoff. Only complete valid batches enter statistics. Exhausted trials enter the probability denominator. Aborted/failed batches are excluded. Batch wall time includes mirror waits, detection and communication; it is not herald waiting time.' if self.experiment=='entanglement' else 'Completed heralds only. EA/EC fluorescence is PMT1 + PMT2; thresholds and integration times are independent. CCD outputs remain unchanged. Batch wall time includes sequential readout and communication.')

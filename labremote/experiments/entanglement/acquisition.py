@@ -6,7 +6,7 @@ from datetime import datetime
 from labremote.runtime.errors import OperationCancelled
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram
 from labremote.experiments.entanglement.config import CLEANUP_LEVELS, OUTPUTS, hd, nominal_trials
-from labremote.experiments.entanglement.fifo import attach_herald_bins, decode_payload
+from labremote.experiments.entanglement.fifo import attach_herald_bins, attach_sync, decode_payload
 from labremote.experiments.entanglement.sequence import build_program
 from labremote.devices.fpga.auxiliary import set_level
 from . import ion_guard
@@ -46,7 +46,7 @@ def _cleanup(controller, c, levels=None):
 
 
 def decode(rows, c):
-    flat = decode_payload(rows, data_rows=162, legacy_version=2)
+    flat, missing = decode_payload(rows, data_rows=162, legacy_version=2)
     a, b, coin = flat[:120], flat[120:240], flat[240:480]
     ea, ec, group, loop, herald, inner = flat[480:]
     if herald not in (0,1):
@@ -67,13 +67,14 @@ def decode(rows, c):
         state_counts=dict(ea=ea,ec=ec) if herald else None,
         state_label=(str(int(ea>c['threshold_ea']))+str(int(ec>c['threshold_ec']))) if herald else None,
         indices=dict(group=group,fpga_loop=loop,inner_trial=inner),state_words=flat[480:])
+    attach_sync(measurement, missing)
     attach_herald_bins(measurement, rows[-1], c)
     return measurement
 
 
 def run(controller, c, cancelled, on_rows, on_batch, on_cleanup=lambda status: None, on_event=lambda event: None, *, backend=None):
     controller._idle(); d = controller.device
-    expected = 163 if backend is None else backend.expected_rows
+    expected = 164 if backend is None else backend.expected_rows
     guard_enabled=ion_guard.enabled(c)
     prefix=6 if guard_enabled else 0
     expected+=prefix
@@ -162,6 +163,8 @@ def run(controller, c, cancelled, on_rows, on_batch, on_cleanup=lambda status: N
                             reason=f"조기 종료 · {'종료' if at_end else '시작'} Ion Check 미통과: batch {batch+1}, {failed['failed_chamber']}"
                                    f" · 폐기 {int(at_end)} batch · 이후 미실행 {c['batches']-batch-1} batch")
                         break
+                if len(rows) != expected:
+                    raise ValueError('Incomplete entanglement FIFO')
                 data=decode_rows(rows[prefix:],c)
                 on_batch(dict(data,batch=batch,elapsed_s=time.perf_counter()-clock,sequence_elapsed_s=time.perf_counter()-start))
                 record['status']='completed'

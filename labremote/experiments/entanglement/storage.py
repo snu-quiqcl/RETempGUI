@@ -5,6 +5,7 @@ from labremote.experiments.entanglement.plotting import Accumulator, decay_fits,
 def measurement(data, c):
     counts=decay_counts(data,c); n=data['attempts']
     return dict(**({key:data[key] for key in ('state_readout_histograms_by_pmt',) if key in data}),state_readout_histograms=data['state_readout_histograms'],actual_trials=n,decay_counts_per_actual_trial={k:v/n if n else None for k,v in counts.items()},
+        valid_sync=data.get('valid_sync'), missing_sync=data.get('missing_sync'),
         decay_reference=decay_reference(data,c),histogram=dict(a=data['a'],c=data['c'],total=[a+b for a,b in zip(data['a'],data['c'])],coincidence=data['coincidence']),
         decay_counts=decay_counts(data,c),attempts=data['attempts'],heralds=data['heralds'],state_counts=data['states'],metrics=data['metrics'],decay_fit=decay_fits(data,c))
 

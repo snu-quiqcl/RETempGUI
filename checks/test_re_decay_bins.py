@@ -58,10 +58,14 @@ class HeraldDecayBinTests(unittest.TestCase):
                 for herald in (2, None):
                     clocks = []
                     _, rows = simulate(build(exp, c), herald, transfer_clocks=clocks)
-                    # Final histogram write, loop branch, two setup clocks, trailer, stop.
-                    last = clocks[-3][1]
-                    self.assertEqual(clocks[-2:], [('write', last + 5), ('stop', last + 6)])
+                    # Last histogram write, loop branch, SYNC count, branch, trailer, stop.
+                    last = clocks[-4][1]
+                    self.assertEqual(clocks[-3:], [('write', last + 3), ('write', last + 6), ('stop', last + 7)])
                     data = decode(rows, c)
+                    self.assertEqual(rows.pop(-2), [0, 0, 0, 109])
+                    self.assertEqual(data.pop('missing_sync'), 0)
+                    self.assertEqual(data.pop('valid_sync'), data['attempts'])
+                    self.assertEqual(decode(rows, c), data)  # v4
                     data.pop('herald_decay_bins', None)
                     rows[-1] = [0, version, 0, 101]
                     self.assertEqual(decode(rows, c), data)

@@ -26,7 +26,7 @@ class EntanglementParameters(QtWidgets.QWidget):
         form=QtWidgets.QFormLayout();grid.addLayout(form,0,0)
         self.fpga=QtWidgets.QLineEdit('fpga_local');form.addRow('FPGA 장비',self.fpga)
         from labremote.experiments.entanglement.parameters import add_fields,readout_note
-        self.basis,self.fields,self.ion_check=add_fields(form,self.config_module)
+        self.basis,self.fields,self.ion_check,self.readout_order=add_fields(form,self.config_module)
         experiment='entanglement_no_mirror' if self.config_module.__name__.endswith('entanglement_no_mirror.config') else 'entanglement'
         note=QtWidgets.QLabel(readout_note(experiment));note.setWordWrap(True);layout.addWidget(note)
         self.summary=QtWidgets.QLabel();self.summary.setWordWrap(True);layout.addWidget(self.summary)
@@ -43,6 +43,8 @@ class EntanglementParameters(QtWidgets.QWidget):
         if not isinstance(name,str) or not name.strip():raise ValueError('FPGA 장비 이름을 입력하세요.')
         self.fpga.setText(name)
         self.ion_check.populate(settings['ion_check'])
+        if self.readout_order is not None:
+            self.readout_order.setCurrentIndex(self.config_module.READOUT_ORDERS.index(tuple(settings['readout_order'])))
         blockers=[QtCore.QSignalBlocker(field) for field in self.fields.values()]
         blockers.append(QtCore.QSignalBlocker(self.basis))
         for key,field in self.fields.items():field.setValue(settings[key])
@@ -57,7 +59,9 @@ class EntanglementParameters(QtWidgets.QWidget):
         settings=dict(schema_version=1,basis=self.basis.currentData(),
                       ion_check=self.ion_check.value(),
                       **{key:field.value() for key,field in self.fields.items()})
-        if self.config_module.__name__.endswith('entanglement_no_mirror.config'):settings['experiment']='entanglement_no_mirror'
+        if self.readout_order is not None:
+            settings['experiment']='entanglement_no_mirror'
+            settings['readout_order']=self.readout_order.currentData()
         if 'fpga_mapping' in base.get('settings',{}):settings['fpga_mapping']=deepcopy(base['settings']['fpga_mapping'])
         if validate:
             if not value['fpga']:raise ValueError('FPGA 장비 이름을 입력하세요.')

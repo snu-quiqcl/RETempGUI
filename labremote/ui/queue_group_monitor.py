@@ -155,7 +155,7 @@ class WorkflowPanel(QtWidgets.QGroupBox):
         self.spam_plot.update(profiles)
 
     def draw_ent(self):
-        from labremote.experiments.entanglement.plotting import EntanglementPlot, Accumulator
+        from labremote.experiments.entanglement.plotting import EntanglementPlot, Accumulator, sync_text
         from labremote.experiments.entanglement.config import defaults
         c,d=self.ent_data()
         if d is None:
@@ -165,7 +165,7 @@ class WorkflowPanel(QtWidgets.QGroupBox):
             self.summary.setText('얽힘 결과 대기 · 완료된 FPGA batch만 누적')
         else:
             basis='ZZ' if c['basis']=='zz' else f"MW detuned · phase {c['phase_magnitude_deg']:g}°"
-            self.summary.setText(f"{basis} · 완료 FPGA batch {len(d['batches'])} · 실제 trial {d['attempts']:,} · herald {d['heralds']:,}\n선택 그룹/회차의 완료 batch 누적 · population 오차: ±1σ binomial standard error")
+            self.summary.setText(f"{basis} · 완료 FPGA batch {len(d['batches'])} · 실제 trial {d['attempts']:,} · herald {d['heralds']:,}\n{sync_text(d)}\n선택 그룹/회차의 완료 batch 누적 · population 오차: ±1σ binomial standard error")
         self.live_view.submit(d,c)
 
     def open_full(self):

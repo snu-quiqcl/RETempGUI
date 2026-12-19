@@ -113,7 +113,7 @@ class SequenceTests(unittest.TestCase):
                         else:
                             old=deepcopy(c);old.pop('ion_check')
                             self.assertEqual(rows[6:],simulate(build(exp,old),herald=herald)[1])
-                            self.assertEqual(len(rows),169 if exp=='entanglement' else 170)
+                            self.assertEqual(len(rows),170 if exp=='entanglement' else 171)
                             decoded=import_module('labremote.experiments.'+exp+'.acquisition').decode(rows[6:],c)
                             self.assertEqual(decoded['heralded'],herald is not None)
 
@@ -166,6 +166,8 @@ class SettingsTests(unittest.TestCase):
             dialog=WorkflowJobDialog(job)
             try:
                 self.assertEqual(dialog.error.text(),'')
+                if exp=='entanglement_no_mirror':
+                    dialog.editor.readout_order.setCurrentIndex(1)
                 panel=dialog.editor.ion_check
                 for key,box in panel.fields.items():box.setValue(c['ion_check'][key])
                 panel.enabled.setChecked(True)
@@ -175,7 +177,10 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(dialog.job['source'],job['source'])
                 self.assertEqual(dialog.job['parameters']['settings']['ion_check'],c['ion_check'])
                 reopened=WorkflowJobDialog(dialog.job)
-                try:self.assertEqual(reopened.editor.ion_check.value(),c['ion_check'])
+                try:
+                    self.assertEqual(reopened.editor.ion_check.value(),c['ion_check'])
+                    if exp=='entanglement_no_mirror':
+                        self.assertEqual(reopened.editor.readout_order.currentData(),['ec','ea'])
                 finally:reopened.close();reopened.deleteLater()
             finally:dialog.close();dialog.deleteLater();APP.processEvents()
 
@@ -300,8 +305,15 @@ class EntryPointTests(unittest.TestCase):
         self.assertEqual(saved['metrics']['exhausted_batches'],int(not herald))
         self.assertIn('ion_guard.py',saved['configuration']['source_sha256'])
         self.assertIn('fifo.py',saved['configuration']['source_sha256'])
-        self.assertEqual(saved['configuration']['fifo_protocol'],4)
+        self.assertEqual(saved['configuration']['fifo_protocol'],5)
         measurement=saved['batches'][0]['measurement']
+        self.assertEqual(measurement['valid_sync'], measurement['attempts'])
+        self.assertEqual(saved['final']['valid_sync'], measurement['attempts'])
+        self.assertEqual(saved['final']['missing_sync'], 0)
+        self.assertEqual(saved['metrics']['sync_fraction'], 1)
+        if c.get('experiment')=='entanglement_no_mirror':
+            self.assertEqual(saved['configuration']['readout_order'], c['readout_order'])
+            self.assertEqual(measurement['readout_order'], c['readout_order'])
         if herald:
             self.assertEqual(measurement['herald_decay_bins'],dict(pmta=100,pmtc=100))
         else:
@@ -322,6 +334,13 @@ class EntryPointTests(unittest.TestCase):
                 panel=cls(self.worker)
                 try:
                     panel.progress(exp.upper(),getattr(self.worker,exp+'_runner').state)
+                    self.assertIn('SYNC 통과 4 / 4',panel.metrics.text())
+                    if exp=='entanglement_no_mirror':
+                        panel.readout_order.setCurrentIndex(1)
+                        self.assertEqual(panel.value()['readout_order'],['ec','ea'])
+                        panel.populate(c)
+                        self.assertEqual(panel.value()['readout_order'],['ea','ec'])
+                    else:self.assertIsNone(panel.readout_order)
                     self.assertIn('조기 종료',panel.status.text());self.assertIn('1/10 batches',panel.status.text())
                 finally:panel.shutdown();panel.close();panel.deleteLater();APP.processEvents()
 
@@ -341,6 +360,7 @@ class EntryPointTests(unittest.TestCase):
             for policy,stage in (('stop','start'),('skip_iteration','start'),('stop','end'),('skip_iteration','end')):
                 with self.subTest(exp=exp,policy=policy,stage=stage),m.scope(PROFILE,exp):
                     c=configuration(exp);c['batches']=10
+                    if exp=='entanglement_no_mirror':c['readout_order']=['ec','ea']
                     source="def main(devices):\n    return devices.fpga(devices.parameters['fpga']).run_"+exp+"(settings=devices.parameters['settings'],directory=devices.run_directory).wait()\n"
                     job=source_job(source,'saved_re.py','RE',dict(fpga=self.worker.name,settings=c),PROFILE)
                     next_job=source_job("def main(devices):\n    return {'status':'completed','reason':'next item ran'}\n",'next.py','Next',{},PROFILE)

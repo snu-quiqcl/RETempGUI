@@ -46,10 +46,21 @@ def decay_reference(data, c):
         probability_per_trial=probability,
         mean_trials=1/probability if probability else None)
 
+def sync_text(data):
+    n = data['attempts']
+    if not n:
+        return 'SYNC —'
+    valid = data.get('valid_sync')
+    if valid is None:
+        return 'SYNC 기록 없음'
+    return f"SYNC 통과 {valid:,} / {n:,} ({valid/n:.5%}) · 누락 {data['missing_sync']:,}"
+
+
 class Accumulator:
     def __init__(self, c):
         self.config=c; self.a=np.zeros(120,dtype=np.int64); self.c=self.a.copy()
         self.coincidence=np.zeros(240,dtype=np.int64); self.attempts=0; self.heralds=0
+        self.missing_sync=0
         self.readout_counts={'ea':Counter(),'ec':Counter()}
         self.readout_individual={ion:{role:Counter() for role in ('PMT1','PMT2')} for ion in ('ea','ec')}
         self.states=[0]*4; self.batches=[]; self.latest=None; self.elapsed=0.
@@ -57,6 +68,10 @@ class Accumulator:
     def add(self, b):
         self.a+=b['a']; self.c+=b['c']; self.coincidence+=b['coincidence']
         self.attempts+=b['attempts']; self.heralds+=int(b['heralded']); self.elapsed+=b['elapsed_s']
+        if self.missing_sync is not None:
+            # A mixed archive cannot give a SYNC rate for all attempts.
+            self.missing_sync = (self.missing_sync + b['missing_sync']
+                                 if b.get('missing_sync') is not None else None)
         if b['heralded']:
             self.states[int(b['state_label'],2)]+=1
             for ion in ('ea','ec'):
@@ -66,6 +81,7 @@ class Accumulator:
         self.latest=deepcopy(b)
         counts=decay_counts(b,self.config)
         self.batches.append(dict(batch=b['batch'],attempts=b['attempts'],heralded=b['heralded'],
+            valid_sync=b.get('valid_sync'), missing_sync=b.get('missing_sync'),
             **counts,elapsed_s=b['elapsed_s']))
 
     def readout_histograms(self):
@@ -86,13 +102,16 @@ class Accumulator:
 
     def data(self):
         n=self.attempts
+        valid=n-self.missing_sync if self.missing_sync is not None else None
         counts=decay_counts(dict(a=self.a,c=self.c),self.config); a=counts['a']; c=counts['c']
         return dict(a=self.a.tolist(),c=self.c.tolist(),coincidence=self.coincidence.tolist(),
             state_readout_histograms=self.readout_histograms(),
             **(dict(state_readout_histograms_by_pmt=self.individual_histograms()) if self.config.get('experiment')=='entanglement_no_mirror' else {}),
+            valid_sync=valid,missing_sync=self.missing_sync,
             attempts=n,heralds=self.heralds,states=self.states.copy(),batches=deepcopy(self.batches),latest=deepcopy(self.latest),
             decay_reference=decay_reference(dict(a=self.a,c=self.c,attempts=n),self.config),
-            metrics=dict(p_herald=self.heralds/n if n else None,p_pmta=a/n if n else None,
+            metrics=dict(sync_fraction=valid/n if n and valid is not None else None,
+                p_herald=self.heralds/n if n else None,p_pmta=a/n if n else None,
                 p_pmtc=c/n if n else None,decay_counts_per_attempt=(a+c)/n if n else None,
                 decay_countrate=(a+c)/self.elapsed if self.elapsed else None,
                 exhausted_batches=len(self.batches)-self.heralds))

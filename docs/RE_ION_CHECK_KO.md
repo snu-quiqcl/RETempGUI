@@ -67,12 +67,21 @@ exhausted 횟수나 probability 분모에 포함하지 않는다. `discarded_bat
 `[버전 1, 미통과 코드, 0, 104]` 순서다. 판정은 0=미측정/1=통과/2=미통과,
 코드는 0=모두 통과/1=EA/2=EC다. 시작 미통과 시에는 이 세 행만 전송한다.
 종료 검사 형식은 같으며 tag만 105/106/107이다. 종료 미통과 시에는 시작+종료 검사
-총 6행만 전송하고 RE payload(tag 100/101)는 전송하지 않는다.
-두 검사 모두 통과하면 기존 with mirror 163행 / without mirror 164행이 이어져
-각각 총 169행 / 170행이다. 검사 결과가 누락되거나 판정·tag·행 수가 잘못되면
-조기 종료로 간주하지 않고 프로토콜 오류로 처리한다. Timeout 검증에는 두 검사 시간을 포함한다.
-호스트는 합산값·판정·행 개수를 검증한다. 검사 비활성 상태의 opcode와 기존 FIFO는 유지한다.
+총 6행만 전송하고 RE 데이터를 폐기한다.
+두 검사 모두 통과하면 FIFO v5의 RE 데이터가 이어진다. With mirror는 164행, without mirror는
+165행으로 검사까지 포함하면 각각 총 170행, 171행이다. 검사 결과가 누락되거나 판정·tag·행 수가
+잘못되면 프로토콜 오류로 처리한다. Timeout 검증에는 두 검사 시간을 포함한다.
+호스트는 합산값·판정·행 개수를 검증한다.
 합산 비교는 두 16비트 counter의 합(최대 131070)을 유지한다.
+
+RE 데이터는 histogram과 판독값(tag 100), SYNC 누락 횟수(tag 109, 16비트 하위·중간·상위),
+기존 herald decay bin 정보(tag 108) 순으로 전송한다. SYNC 미검출 시도는 실제 시도 횟수와
+냉각 주기에 포함하며 PMT·coincidence 집계 및 herald 판정은 건너뛴다. 실험 탭과 Queue의
+SYNC 통과율은 완료한 batch의 통과 횟수 합계를 실제 시도 횟수 합계로 나눈 값이다.
+
+Without mirror의 `State readout order`는 herald 이후 판독에만 적용된다. 기존 설정의 기본값과
+시작·종료 Ion Check 순서는 EA → EC다. `state_words`의 처음 네 값은 측정 순서대로 각 PMT1·2
+카운트이며 `state_label`은 항상 EA, EC 순서다.
 
 검증: FPGA bytecode 모의 실행, 실제 acquisition·standalone API·저장 Queue 실행 경로에
 모의 장비를 연결한 테스트를 사용한다. 실제 광학 경로, 전압, TTL 타이밍은 장비에서 확인해야 한다.

@@ -47,6 +47,12 @@ def add_fields(form, config_module):
     basis=QtWidgets.QComboBox()
     basis.addItem('ZZ basis','zz');basis.addItem('MW detuned','mw_detuned')
     form.addRow('Measurement basis',basis)
+    order=None
+    if hasattr(config_module, 'READOUT_ORDERS'):
+        order=QtWidgets.QComboBox()
+        for pair in config_module.READOUT_ORDERS:
+            order.addItem(' → '.join(pair).upper(), list(pair))
+        form.addRow('State readout order',order)
     fields={}
     for key,label,lo,hi,decimals in config_module.FIELDS:
         box=QtWidgets.QDoubleSpinBox() if decimals else QtWidgets.QSpinBox()
@@ -57,10 +63,10 @@ def add_fields(form, config_module):
         elif key.endswith('_us'):box.setSingleStep(.01)
         form.addRow(label,box);fields[key]=box
     ion_check=IonCheckFields();form.addRow(ion_check)
-    return basis,fields,ion_check
+    return basis,fields,ion_check,order
 
 def readout_note(experiment):
     if experiment=='entanglement_no_mirror':
-        return ('EA → EC 순차 측정 · 동일한 PMT 2개 사용 · 각 챔버 합산값으로 판정\n'
+        return ('순차 측정 · 상태 표기는 EA, EC 순서 · 동일한 PMT 2개 사용 · 각 챔버 합산값으로 판정\n'
                 'EA/EC detection time·threshold 개별 설정 · CCD 출력 변경 없음')
     return 'EA·EC 동시 측정 · EA 전용 PMT 1개 + EC 전용 PMT 1개 · flip mirror 전환 사용'

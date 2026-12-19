@@ -57,11 +57,13 @@ def validate(exp,c):
     return rabi.validate(c) if exp=='rabi' else pulse_model.validate(exp,c)
 
 
-def simulate(program, herald=2, guard_counts=None, *, arrivals=None, transfer_clocks=None):
+def simulate(program, herald=2, guard_counts=None, *, arrivals=None, transfer_clocks=None,
+             missing_sync=(), readout_counts=None):
     """Execute compiled branches. Optional raw (SYNC, PMTA, PMTC) by 1-based trial."""
     program.program(show=False, target=Mock())
     registers=[0]*32;memory=[0]*1024;ports={};events=[];fifo=[]
     pc=clock=trials=0
+    readout_iter=iter(readout_counts or ())
     h=m.hd
     for _ in range(100000):
         _,op,a,b,c,imm,target,comment=program.program_list[pc]
@@ -95,7 +97,11 @@ def simulate(program, herald=2, guard_counts=None, *, arrivals=None, transfer_cl
                 values[h.SYNC_stopwatch_result]=sync
                 values[h.PMTA_stopwatch_result]=ta or 0
                 values[h.PMTC_stopwatch_result]=tc or 0
+            if trials not in missing_sync:
+                values[h.Trigger_level] |= 1 << h.SYNC_stopwatch_stopped_TLI
             registers[c]=values.get(imm,7)
+            if readout_counts is not None and c in (23,24) and program.label_dict['detect'] <= pc < program.label_dict['decide_init']:
+                registers[c]=next(readout_iter)
             if guard_counts is not None and c in (27,28,29,30):
                 stage='end' if pc>=program.label_dict['transfer_statistics'] else 'start'
                 counts=guard_counts[stage] if isinstance(guard_counts,dict) else guard_counts
@@ -130,23 +136,33 @@ class SequenceTests(unittest.TestCase):
                       'labremote/experiments/characterization/'+exp)+'/sequence.py'
                 source=subprocess.check_output(['git','show','HEAD:'+path],text=True,encoding='utf-8')
                 old=types.ModuleType('old_aux_sequence')
+                old.__package__=path.rsplit('/',1)[0].replace('/','.')
                 exec(compile(source,path,'exec'),old.__dict__)
+                if exp.startswith('entanglement') and hasattr(old,'emit_trailer'):
+                    fifo_path='labremote/experiments/entanglement/fifo.py'
+                    fifo_source=subprocess.check_output(['git','show','HEAD:'+fifo_path],text=True,encoding='utf-8')
+                    fifo=types.ModuleType('old_fifo')
+                    exec(compile(fifo_source,fifo_path,'exec'),fifo.__dict__)
+                    old.emit_trailer=fifo.emit_trailer
                 c=settings(exp)
                 current=build(exp,c)
                 if exp.startswith('entanglement'):previous=old.build_program(c)
                 elif exp=='rabi':previous=old.setup_rabi_program(1,c,rabi.hardware(c['roles']))
                 elif exp=='spam':previous=old.build_program(1,c,rabi.hardware(c['roles']))
                 else:previous=old.build_program(c,rabi.hardware(c['roles']))
-                if exp.startswith('entanglement') and previous.program_list[-2][5]==101:
-                    # Only the final FIFO trailer changed from v2/v3 to v4.
-                    self.assertEqual(current.program_list[:-5],previous.program_list[:-4])
-                    for herald in (2,None):
+                if exp.startswith('entanglement') and not hasattr(previous,'missing_sync'):
+                    # v5 adds a SYNC counter write after all experimental outputs.
+                    for arrivals in ({2:(0,100,100)}, {}, {1:(1,0,122),2:(0,83,87),
+                                      3:(2,121,None),4:(0,None,100)}):
                         now,old_times=[],[]
-                        events,rows=simulate(current,herald,transfer_clocks=now)
-                        old_events,old_rows=simulate(previous,herald,transfer_clocks=old_times)
+                        events,rows=simulate(current,arrivals=arrivals,transfer_clocks=now)
+                        old_events,old_rows=simulate(previous,arrivals=arrivals,transfer_clocks=old_times)
                         self.assertEqual(events,old_events)
-                        self.assertEqual(rows[:-1],old_rows[:-1])
-                        self.assertEqual(now,old_times)
+                        self.assertEqual(rows[-2],[0,0,0,109])
+                        self.assertEqual(rows[:-2],old_rows[:-1])
+                        if old_rows[-1][-1]==108:self.assertEqual(rows[-1],old_rows[-1])
+                        self.assertEqual(now[:-3],old_times[:-2])
+                        self.assertEqual(now[-2:],[(op,t+1) for op,t in old_times[-2:]])
                 else:
                     self.assertEqual(current.program_list,previous.program_list)
                     self.assertEqual(current.label_dict,previous.label_dict)
