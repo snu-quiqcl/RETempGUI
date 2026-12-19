@@ -57,8 +57,8 @@ def validate(exp,c):
     return rabi.validate(c) if exp=='rabi' else pulse_model.validate(exp,c)
 
 
-def simulate(program, herald=2, guard_counts=None):
-    """Execute compiled branches, including zero MW, repeats and early herald."""
+def simulate(program, herald=2, guard_counts=None, *, arrivals=None, transfer_clocks=None):
+    """Execute compiled branches. Optional raw (SYNC, PMTA, PMTC) by 1-based trial."""
     program.program(show=False, target=Mock())
     registers=[0]*32;memory=[0]*1024;ports={};events=[];fifo=[]
     pc=clock=trials=0
@@ -66,6 +66,8 @@ def simulate(program, herald=2, guard_counts=None):
     for _ in range(100000):
         _,op,a,b,c,imm,target,comment=program.program_list[pc]
         nxt=pc+1;cost=1
+        if transfer_clocks is not None and op in ('write','stop'):
+            transfer_clocks.append((op,clock))
         if pc==program.label_dict.get('trial'):trials+=1
         if op=='loadi':registers[c]=imm
         elif op=='addi':registers[c]=(registers[a]+imm)&65535
@@ -86,6 +88,13 @@ def simulate(program, herald=2, guard_counts=None):
         elif op=='read':
             values={h.Trigger_level:((1<<h.PMTA_stopwatch_stopped_TLI)|(1<<h.PMTC_stopwatch_stopped_TLI)) if trials==herald else 0,
                     h.SYNC_stopwatch_result:0,h.PMTA_stopwatch_result:100,h.PMTC_stopwatch_result:100}
+            if arrivals is not None:
+                sync,ta,tc=arrivals.get(trials,(0,None,None))
+                values[h.Trigger_level]=((ta is not None)<<h.PMTA_stopwatch_stopped_TLI |
+                                         (tc is not None)<<h.PMTC_stopwatch_stopped_TLI)
+                values[h.SYNC_stopwatch_result]=sync
+                values[h.PMTA_stopwatch_result]=ta or 0
+                values[h.PMTC_stopwatch_result]=tc or 0
             registers[c]=values.get(imm,7)
             if guard_counts is not None and c in (27,28,29,30):
                 stage='end' if pc>=program.label_dict['transfer_statistics'] else 'start'
@@ -128,8 +137,19 @@ class SequenceTests(unittest.TestCase):
                 elif exp=='rabi':previous=old.setup_rabi_program(1,c,rabi.hardware(c['roles']))
                 elif exp=='spam':previous=old.build_program(1,c,rabi.hardware(c['roles']))
                 else:previous=old.build_program(c,rabi.hardware(c['roles']))
-                self.assertEqual(current.program_list,previous.program_list)
-                self.assertEqual(current.label_dict,previous.label_dict)
+                if exp.startswith('entanglement') and previous.program_list[-2][5]==101:
+                    # Only the final FIFO trailer changed from v2/v3 to v4.
+                    self.assertEqual(current.program_list[:-5],previous.program_list[:-4])
+                    for herald in (2,None):
+                        now,old_times=[],[]
+                        events,rows=simulate(current,herald,transfer_clocks=now)
+                        old_events,old_rows=simulate(previous,herald,transfer_clocks=old_times)
+                        self.assertEqual(events,old_events)
+                        self.assertEqual(rows[:-1],old_rows[:-1])
+                        self.assertEqual(now,old_times)
+                else:
+                    self.assertEqual(current.program_list,previous.program_list)
+                    self.assertEqual(current.label_dict,previous.label_dict)
 
     def test_mw_detection_initialization_and_timing(self):
         for exp in EXPERIMENTS:

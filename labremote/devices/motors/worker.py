@@ -11,6 +11,24 @@ class MotorWorker(DeviceWorker):
     family = 'motors'
     identity_warning = QtCore.pyqtSignal(str)
 
+    def enqueue(self, handle):
+        # Keep the actuator still between a fiber move and the photon sample.
+        # Reads remain available. A manual STOP also cancels the search.
+        if handle.action not in ('MOVE', 'MOVE_RELATIVE', 'HOME', 'OPEN', 'CLOSE', 'BACKLASH_SET', 'STOP'):
+            return super().enqueue(handle)
+        with self._lock:
+            for task in self._background_tasks:
+                if (getattr(task, 'label', None) != 'FIBER_ALIGN' or handle.group is task.group
+                        or task.handle.done.is_set()):
+                    continue
+                if handle.action == 'STOP':
+                    if handle.group is None or handle.group is not getattr(task, 'cleanup_group', None):
+                        task.handle.request_cancel()
+                else:
+                    handle.finish(RuntimeError('Stop Fiber Align before moving this motor'))
+                    return handle
+            return super().enqueue(handle)
+
     def execute(self, handle):
         super().execute(handle)
         state = LIBRARY.read((self._execution_device, 'status'))

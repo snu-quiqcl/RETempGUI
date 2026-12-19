@@ -56,7 +56,7 @@ def motor_identity(worker):
 def conflicting_scan(participants):
     keys={motor_identity(w) for w in participants}-{None}
     tasks={task for w in participants for task in w._background_tasks}
-    return any(task.label in ('MOTOR_SCAN','DECAY_SCAN','MOTOR_GOTO_MAX') and task.running() and
+    return any(task.label in ('MOTOR_SCAN','DECAY_SCAN','MOTOR_GOTO_MAX','FIBER_ALIGN') and task.running() and
                keys.intersection(motor_identity(w) for w in task.participants)
                for task in tasks)
 
@@ -145,6 +145,9 @@ class WorkflowTask:
             error=None
             if self.running():error=RuntimeError(self.label+' is already running or stopping')
             elif any(w._closing or w.ps is None or w.connection_error for w in participants):error=ConnectionError('Connect all participating devices first')
+            elif any(getattr(t,'label',None)=='FIBER_ALIGN' and not t.handle.done.is_set()
+                     for w in participants for t in w._background_tasks):
+                error=RuntimeError('Fiber Align is using a participating device')
             if parent is not None:parent.add(handle)
             if error is not None:
                 if group.owns_execution:group.owner.release()

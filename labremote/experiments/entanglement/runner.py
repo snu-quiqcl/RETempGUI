@@ -14,6 +14,7 @@ from labremote.runtime.workflow_runner import WorkflowTask, _TASK_LOCK
 from labremote.runtime.errors import OperationCancelled
 from labremote.api.devices import DeviceAPI
 from labremote.experiments.entanglement import config
+from labremote.experiments.entanglement.fifo import FIFO_PROTOCOL, TRAILER_TAG
 from labremote.experiments.entanglement.plotting import Accumulator, EntanglementPlot
 from labremote.experiments.entanglement.storage import measurement
 
@@ -45,7 +46,7 @@ class EntanglementRunner(WorkflowTask):
         c=self.settings['settings']; folder=Path(self.settings['directory'])/(datetime.now().strftime('%Y%m%d_%H%M%S')+'_Entanglement_'+self.handle.request_id[:8])
         folder=compact_run_folder(folder); folder.mkdir(parents=True,exist_ok=queue_archive_active()); write_snapshot(folder); source=folder if queue_archive_active() else folder/'source'
         if not queue_archive_active():source.mkdir()
-        files={p.name:p for p in (Path(__file__).with_name(name) for name in ["__init__.py","acquisition.py","config.py","ion_guard.py","plotting.py","runner.py","sequence.py","storage.py"])}
+        files={p.name:p for p in (Path(__file__).with_name(name) for name in ["__init__.py","acquisition.py","config.py","fifo.py","ion_guard.py","plotting.py","runner.py","sequence.py","storage.py"])}
         files['entanglement_tab.py']=Path(__file__).with_name('tab.py')
         from labremote.devices.fpga import auxiliary
         files['auxiliary.py']=Path(auxiliary.__file__)
@@ -63,14 +64,16 @@ class EntanglementRunner(WorkflowTask):
             hashes[name]=hashlib.sha256(path.read_bytes()).hexdigest()
             if not queue_archive_active():shutil.copyfile(path,source/name)
         metadata=dict(settings=c,resolved_outputs=config.resolved_outputs(c),resolved_inputs=dict(config.hd.input_mapping),phase=config.phase_values(c),cleanup_outputs=config.CLEANUP_LEVELS,mw_source_control="external workflow/manual; no generator commands",run_id=self.handle.request_id,fpga=self.worker.name,source_sha256=hashes,sequencer_clock_ns=10,stopwatch_bin_ns=1.25,
-            arrival_histogram_scope='All stopwatch arrivals in [0,120) bins, including before cutoff; FIFO protocol 2. No individual photon-pair records.',
+            fifo_protocol=FIFO_PROTOCOL,
+            arrival_histogram_scope='All stopwatch arrivals in [0,120) bins, including before cutoff and the heralded pair.',
+            herald_decay_bins_note='Only heralded measurements include herald_decay_bins.pmta and .pmtc, zero-based bins relative to SYNC. '
+                f'FIFO tag {TRAILER_TAG} contains overflow, PMTA bin, PMTC bin + 120. Both bin words are zero on exhaustion.',
             normalization='Decay counts integrate each channel from its own cutoff through bin 119, divided by actual attempted trials. No SYNC validation. Herald probability = successes / all completed-batch attempts, including exhausted batches. Aborted/failed batches excluded. Bright iff counts > configured per-ion threshold. Geometric distribution uses attempt counts and logarithmic bins, not PC wall time.',
             timing_note='Timezone-aware PC timestamps; durations use a monotonic clock. Communication timings measure host API calls including software/driver overhead (upload includes encoding); not pure wire latency or FPGA photon event timestamps.')
         if c.get('fpga_mapping',{}).get('AUX') is not None:
             metadata['cleanup_outputs']=dict(config.CLEANUP_LEVELS,AUX=1)
         if self.experiment=='entanglement_no_mirror':
-            metadata.update(readout_order=['ea','ec'],readout_rule='PMT1 + PMT2 > per-ion threshold',ccd_control='untouched',fifo_protocol=3)
-            metadata['arrival_histogram_scope']=metadata['arrival_histogram_scope'].replace('protocol 2','protocol 3')
+            metadata.update(readout_order=['ea','ec'],readout_rule='PMT1 + PMT2 > per-ion threshold',ccd_control='untouched')
         metadata['ion_check']=dict(settings=c['ion_check'],counter_roles=['PMTFA','PMTFC'],
             rule='PMT1 + PMT2 > threshold',fifo_tags=[102,103,104],protocol_version=1,
             end_fifo_tags=[105,106,107],stages=['start','end'],end_check_includes_exhausted=True,

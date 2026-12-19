@@ -18,6 +18,7 @@ def destination(view):
     elif name=='DecayExperimentTab':rel=f'decay/{ch}_{view.mode}.json'
     elif name=='QWPAlignTab':rel=f'qwp_align/{ch}_{view.mode}.json'
     elif name=='DecayScanTab':rel=f'decay_scan/scan_{view.number}.json'
+    elif name=='FiberAlignTab':rel=f'fiber_align/{ch}.json'
     elif name=='HOMTab':rel='hom/hom.json'
     elif name=='G2Tab':rel='g2/g2.json'
     elif name=='EntanglementTab':rel='entanglement/entanglement.json'
@@ -67,7 +68,7 @@ def bind(view):
             if c.get('document_type')=='entanglement_settings':c=c['settings']
             if type(view).__name__=='SpamScanTab':c=c['spam']
             if type(view).__name__=='RabiScanTab':c=c['rabi']
-            if type(view).__name__=='DecayScanTab':c=c['decay']
+            if type(view).__name__ in ('DecayScanTab','FiberAlignTab'):c=c['decay']
             for table in tables:
                 if not any(spec.path[0] in c for spec in routing.routes(table.experiment,c,table.mode,all_fields=True)):continue
                 table.set_settings(c)
@@ -134,6 +135,7 @@ def _restore_view(state,prefix,view):
         old=experiment_prefix(view,view.worker.name)
         for table in view.findChildren(MappingEditor):
             target=c['spam'] if type(view).__name__=='SpamScanTab' else c['rabi'] if type(view).__name__=='RabiScanTab' else c
+            if type(view).__name__=='FiberAlignTab':target=c['decay']
             for spec in routing.routes(table.experiment,target,table.mode,all_fields=True):
                 path_parts=spec.path;head=path_parts[0]
                 suffix='/'.join(map(str,path_parts))

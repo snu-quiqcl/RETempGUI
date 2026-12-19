@@ -299,6 +299,14 @@ class EntryPointTests(unittest.TestCase):
         self.assertEqual(saved['skipped_batches'],8)
         self.assertEqual(saved['metrics']['exhausted_batches'],int(not herald))
         self.assertIn('ion_guard.py',saved['configuration']['source_sha256'])
+        self.assertIn('fifo.py',saved['configuration']['source_sha256'])
+        self.assertEqual(saved['configuration']['fifo_protocol'],4)
+        measurement=saved['batches'][0]['measurement']
+        if herald:
+            self.assertEqual(measurement['herald_decay_bins'],dict(pmta=100,pmtc=100))
+        else:
+            self.assertNotIn('herald_decay_bins',measurement)
+        self.assertNotIn('measurement',saved['batches'][1])
         self.assertTrue(saved['batches'][1][key+'_received_at'])
 
     def test_standalone_end_rejection_retains_prior_exhausted_batch_and_shows_early_exit(self):

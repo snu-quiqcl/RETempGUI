@@ -6,6 +6,7 @@ from datetime import datetime
 from labremote.runtime.errors import OperationCancelled
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram
 from labremote.experiments.entanglement.config import CLEANUP_LEVELS, OUTPUTS, hd, nominal_trials
+from labremote.experiments.entanglement.fifo import attach_herald_bins, decode_payload
 from labremote.experiments.entanglement.sequence import build_program
 from labremote.devices.fpga.auxiliary import set_level
 from . import ion_guard
@@ -45,16 +46,7 @@ def _cleanup(controller, c, levels=None):
 
 
 def decode(rows, c):
-    if len(rows) != 163 or any(not isinstance(r,(list,tuple)) or len(r)!=4 or
-            any(type(v) is not int or not 0<=v<=65535 for v in r) for r in rows):
-        raise ValueError('Incomplete or malformed entanglement FIFO')
-    if [r[3] for r in rows] != [100]*162+[101]:
-        raise ValueError('Unexpected entanglement FIFO tags')
-    if rows[-1][1:3] != [2,0] or rows[-1][0] not in (0,1):
-        raise ValueError('Unknown entanglement FIFO version')
-    if rows[-1][0]:
-        raise OverflowError('16-bit histogram saturated; reduce attempts per batch')
-    flat = [v for row in rows[:162] for v in row[:3]]
+    flat = decode_payload(rows, data_rows=162, legacy_version=2)
     a, b, coin = flat[:120], flat[120:240], flat[240:480]
     ea, ec, group, loop, herald, inner = flat[480:]
     if herald not in (0,1):
@@ -70,11 +62,13 @@ def decode(rows, c):
     accepted=sum(coin[120-c['coincidence_half_window_bins']:120+c['coincidence_half_window_bins']])
     if accepted != herald or sum(a)>attempts or sum(b)>attempts or sum(coin)>min(sum(a),sum(b)):
         raise ValueError('Inconsistent histogram / herald counts')
-    return dict(a=a,c=b,coincidence=coin,attempts=attempts,heralded=bool(herald),
+    measurement = dict(a=a,c=b,coincidence=coin,attempts=attempts,heralded=bool(herald),
         outcome='heralded' if herald else 'max_attempts_reached',
         state_counts=dict(ea=ea,ec=ec) if herald else None,
         state_label=(str(int(ea>c['threshold_ea']))+str(int(ec>c['threshold_ec']))) if herald else None,
         indices=dict(group=group,fpga_loop=loop,inner_trial=inner),state_words=flat[480:])
+    attach_herald_bins(measurement, rows[-1], c)
+    return measurement
 
 
 def run(controller, c, cancelled, on_rows, on_batch, on_cleanup=lambda status: None, on_event=lambda event: None, *, backend=None):

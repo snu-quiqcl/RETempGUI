@@ -29,6 +29,8 @@ class FPGAWorker(AcquisitionWorker):
         self.qwp_align_runner=QWPAlignRunner(self)
         from labremote.experiments.decay_scan.runner import DecayScanRunner
         self.decay_scan_runners={n:DecayScanRunner(self,n) for n in range(1,5)}
+        from labremote.experiments.fiber_align.runner import FiberAlignRunner
+        self.fiber_align_runners={ch:FiberAlignRunner(self,ch) for ch in ('EA','EC')}
         from labremote.experiments.hom.runner import HOMRunner
         self.hom_runner=HOMRunner(self)
         from labremote.experiments.g2.runner import G2Runner
@@ -74,6 +76,14 @@ class FPGAWorker(AcquisitionWorker):
                 if handle.group is None or handle.group not in cleanup_groups:
                     handle.finish(OperationCancelled('FPGA is disconnecting'))
                     return handle
+            # A manual output or a second sequence between the move and the
+            # Decay read would change the conditions of a Fiber Align point.
+            if handle.action not in ('DISCONNECT', 'STOP') and not getattr(handle, 'automatic_monitor', False):
+                for task in self._background_tasks:
+                    if (getattr(task, 'label', None) == 'FIBER_ALIGN' and handle.group is not task.group
+                            and not task.handle.done.is_set()):
+                        handle.finish(RuntimeError('Stop Fiber Align before using this FPGA'))
+                        return handle
             state = CURRENT.get()
             handle.fpga_mapping = state if state is not None and state[0].device_id == self.profile.device_id else (FROZEN.get().get(self.profile.device_id, self.profile), None)
             # Admission and ownership use the same lock, including FIFO insertion.

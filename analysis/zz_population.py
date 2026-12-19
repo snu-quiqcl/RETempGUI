@@ -182,8 +182,8 @@ def load_dataset(data_dir):
         if run_id in seen_ids:
             raise ValueError(f"Duplicate RE run_id: {run_id}")
         seen_ids.add(run_id)
-        if conf.get("fifo_protocol") != 3 or conf.get("readout_order") != ["ea", "ec"]:
-            raise ValueError(f"{path}: expected FIFO v3 with EA, EC readout order")
+        if conf.get("fifo_protocol") not in (3, 4) or conf.get("readout_order") != ["ea", "ec"]:
+            raise ValueError(f"{path}: expected FIFO v3/v4 with EA, EC readout order")
         current_timing = (float(conf["stopwatch_bin_ns"]), int(settings["coincidence_half_window_bins"]),
                           settings["decay_lower_a"], settings["decay_lower_c"])
         if timing is not None and current_timing != timing:

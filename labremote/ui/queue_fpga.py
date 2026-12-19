@@ -7,7 +7,7 @@ from labremote.devices.fpga.mapping import editing_settings,Profile,scope,OUTPUT
 from labremote.devices.fpga import routing
 from .experiment_mapping import MappingEditor
 
-KINDS = {'RabiScanTab':'rabi','DecayScanTab':'decay','SpamScanTab':'spam','SecularScanPage':'secular','TwoRFCompensationPage':'micromotion','MotorScanTab':'scan','FluorescenceTab':'fluorescence','RabiTab':'rabi','DecayExperimentTab':'decay',
+KINDS = {'FiberAlignTab':'decay','RabiScanTab':'rabi','DecayScanTab':'decay','SpamScanTab':'spam','SecularScanPage':'secular','TwoRFCompensationPage':'micromotion','MotorScanTab':'scan','FluorescenceTab':'fluorescence','RabiTab':'rabi','DecayExperimentTab':'decay',
          'QWPAlignTab':'qwp_align','G2Tab':'g2','HOMTab':'hom','EntanglementTab':'entanglement','EntanglementNoMirrorTab':'entanglement_no_mirror','IonCheckTab':'ion_check',
          'MicromotionPage':'micromotion','PhaseShifterTab':'phase_shifter','PhaseHoldTab':'phase_shifter','PhaseRabiTab':'phase_shifter','HalfPiRamseyTab':'phase_shifter'}
 class QueueFPGASettings(W.QWidget):
@@ -57,7 +57,7 @@ class QueueFPGASettings(W.QWidget):
         if self.kind=='spam' and set(c)=={'EA','EC'}:return []  # Import one legacy set before editing pins.
         if p.get('kind')=='SpamScanTab':return [(('settings','spam'),c.get('spam',{}),'spam',None)]
         if p.get('kind')=='RabiScanTab':return [(('settings','rabi'),c.get('rabi',{}),'rabi',None)]
-        if p.get('kind')=='DecayScanTab':return [(('settings','decay'),c.get('decay',{}),'decay',None)]
+        if p.get('kind') in ('DecayScanTab','FiberAlignTab'):return [(('settings','decay'),c.get('decay',{}),'decay',None)]
         if exp and exp!='setup':return [(('settings',),c,exp,p.get('mode',p.get('experiment_mode')))]
         # Custom workflows must declare their experiment settings explicitly.
         return [(('mapping_experiments',i,'settings'),v['settings'],v['experiment'],v.get('mode'))
@@ -180,6 +180,9 @@ class QueueFPGASettings(W.QWidget):
                     from labremote.experiments.phase_shifter.rabi import validate
                     validate(c)
                 else:config.validate(c)
+        elif parameters.get('kind')=='FiberAlignTab':
+            from labremote.experiments.fiber_align.model import validate
+            with scope(profile,'decay'):validate(parameters['settings'],parameters['experiment_chamber'])
         elif parameters.get('kind')=='DecayScanTab':
             from labremote.experiments.decay_scan.model import validate
             with scope(profile,'decay'):validate(parameters['settings'])

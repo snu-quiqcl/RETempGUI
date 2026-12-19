@@ -21,8 +21,17 @@ class ExperimentParameters(W.QWidget):
             labels={key:TIMES.get(key,title) for key,title,*_ in fields(parameters['settings']['mode'])}
             self.clock_fields=set(TIMES)
             excluded.update(('experiment','chamber','mode','decay_pmt_count','readout_pmt_count'))
-        if parameters.get('kind')=='DecayScanTab':
+        if parameters.get('kind') in ('DecayScanTab','FiberAlignTab'):
             entries += [('decay.'+key,('decay',key),value) for key,value in parameters['settings']['decay'].items()]
+        if parameters.get('kind')=='FiberAlignTab':
+            from labremote.experiments.fiber_align.model import FIELDS
+            from labremote.experiments.decay import config
+            excluded.update(('experiment','chamber','mode','reference_tau_ns'))
+            labels.update({key:spec[0] for key,spec in FIELDS.items()})
+            labels.update({'decay.'+key:config.TIME_LABELS.get(key,title) for key,title,*_ in config.FIELDS})
+            self.clock_fields={'decay.'+key for key in config.TIME_LABELS}
+            c=parameters['settings']
+            form.addRow(W.QLabel(c['chamber']+' Fiber Align · '+config.LABELS[c['decay']['mode']]))
         for key,path,value in entries:
             if path[-1] in excluded or type(value) not in (str,int,float,bool):continue
             widget=W.QCheckBox() if type(value) is bool else W.QLineEdit()
@@ -42,6 +51,10 @@ class ExperimentParameters(W.QWidget):
         for key,widget in self.fields.items():
             kind=self.types[key]
             if key in self.clock_fields:
+                if key.startswith('decay.'):
+                    from labremote.experiments.decay.config import time_from_display
+                    result['settings']['decay'][self.paths[key][-1]]=time_from_display(self.paths[key][-1],float(widget.text()))
+                    continue
                 from labremote.experiments.qwp_align.config import to_clocks
                 result['settings'][key]=to_clocks(key,float(widget.text()))
                 continue

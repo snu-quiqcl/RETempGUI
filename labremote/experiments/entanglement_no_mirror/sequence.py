@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""RE without flip mirror. EA then EC fluorescence, shared PMTs, FIFO v3.
+"""RE without flip mirror. EA then EC fluorescence, shared PMTs, FIFO v4.
 Herald/analysis sequence retains the reviewed with-mirror pulse logic.
 No CCD outputs are written. Individual PMT counts are summed only on host.
 """
@@ -7,6 +7,7 @@ import math
 from labremote.devices.fpga.vendor.SequencerProgram_v1_09 import SequencerProgram, reg
 from labremote.devices.fpga.mapping import hd
 from labremote.devices.fpga.auxiliary import set_level, window_pin
+from labremote.experiments.entanglement.fifo import DECAY_BINS, emit_trailer
 
 
 def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.29,
@@ -65,7 +66,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
     wait_flip_count_R        = reg[25]
 
     #delcare variable 
-    MAX_TIME_DIFFERENCE = 120
+    MAX_TIME_DIFFERENCE = DECAY_BINS
     PMTA_BIAS = 0
     PMTC_BIAS =MAX_TIME_DIFFERENCE
     COINCIDENCE_BIAS = 2*MAX_TIME_DIFFERENCE # = 240
@@ -390,11 +391,7 @@ def build_sequence(basis='mw_detuned', *, half_pi_ea_us=40.55, half_pi_ec_us=35.
     s.write_to_fifo(transfer1_R, transfer2_R, transfer3_R, 100)
     s.branch_if_less_than('transfer_repeat', memory_pointer_R,  MAX_DATA)
 
-    # Version 3 explicitly carries all four readout counts.
-    s.load_immediate(reg[27], 3)
-    s.load_immediate(reg[28], 0)
-    s.write_to_fifo(reg[26], reg[27], reg[28], 101)
-    s.stop()
+    emit_trailer(s, reg[26], detect_flag_R, time_diff_A_R, time_diff_C_R)
 
 
     return s

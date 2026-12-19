@@ -45,6 +45,8 @@ def make_job(view,worker,title):
 def execute(devices):
     p=devices.parameters;api=devices.fpga(p['fpga']);kind=p['kind'];c=p['settings']
     directory=devices.run_directory
+    if kind=='FiberAlignTab':
+        return api.run_fiber_align(p['experiment_chamber'],settings=c,directory=directory).wait()
     if kind=='QWPAlignTab':
         return api.run_qwp_align(p['experiment_chamber'],p['experiment_mode'],settings=c,directory=directory).wait()
     if kind=='TwoRFCompensationPage':

@@ -650,6 +650,17 @@ class FPGAAPI(DeviceAPI):
     def stop_qwp_align(self):
         return self._stop_task(self.worker.qwp_align_runner)
 
+    def run_fiber_align(self, chamber, *, settings, motors=None, directory=None):
+        from labremote.experiments.fiber_align.model import motors_for
+        names = motors_for(settings, chamber)
+        if motors is None:
+            motors = [MotorAPI(self.workers['motors', name], group=self.group) for name in names]
+        return self._start_task(self.worker.fiber_align_runners[chamber], motors, settings,
+                                directory=directory, parent=self.group)
+
+    def stop_fiber_align(self, chamber):
+        return self._stop_task(self.worker.fiber_align_runners[chamber])
+
     def run_decay_scan(self,x_motor,y_motor,settings,*,z_motor=None):
         number=settings.get('scan')
         if type(number) is not int or number not in self.worker.decay_scan_runners:

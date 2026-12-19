@@ -207,6 +207,7 @@ class ExperimentWorkspace(ScrollTabs):
         for n,(title,axes) in enumerate(SCAN_TABS,1):self.add_slot(scan,title,lambda w,b,n=n:MotorScanTab(w,b,n,host))
         from labremote.experiments.decay_scan.tab import DecayScanTab
         decay_scan=group('Decay Scan')
+        fiber=group('Fiber Align')
         for n,(title,axes) in enumerate(SCAN_TABS,1):
             self.add_slot(decay_scan,title,lambda w,b,n=n:DecayScanTab(w,b,n,host))
         daily=group('Daily characterization')
@@ -246,6 +247,12 @@ class ExperimentWorkspace(ScrollTabs):
             pages=ScrollTabs();pages.settings_group='qwp_align/'+chamber;qwp.addTab(pages,chamber)
             for mode,title in QWP_MODES.items():
                 self.add_slot(pages,title,lambda w,b,c=chamber,m=mode:QWPAlignTab(w,c,m,host))
+        # Append the slots to keep the saved identities of existing pages stable.
+        from labremote.experiments.fiber_align.tab import FiberAlignTab
+        for chamber in ('EA','EC'):
+            title=chamber+' Fiber Align'
+            self.add_slot(fiber,title,lambda w,b,c=chamber:FiberAlignTab(w,b,c,host))
+            self.slots[-1].queue_button.setText('Queue '+title)
         self.timer=ChangeRefresh(self,kinds=('connected','disconnected','task_changed','waveform_changed'),families=('fpga',));self.timer.setInterval(300);self.timer.timeout.connect(self.refresh);self.timer.start()
 
     def add_slot(self,tabs,title,factory):
